@@ -47,11 +47,26 @@ type DiagnosticReport struct {
 	AllPassed  bool        `json:"all_passed"`
 }
 
+func newPublicDNSResolver() *net.Resolver {
+	return &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 3 * time.Second}
+			conn, err := d.DialContext(ctx, "udp", "1.1.1.1:53")
+			if err == nil {
+				return conn, nil
+			}
+			return d.DialContext(ctx, "udp", "8.8.8.8:53")
+		},
+	}
+}
+
 func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
-	resolver := net.DefaultResolver
+	// Query public DNS (1.1.1.1 / 8.8.8.8) directly to bypass local router/container DNS caching
+	resolver := newPublicDNSResolver()
 
 	targetDomain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 	if targetDomain == "" {
