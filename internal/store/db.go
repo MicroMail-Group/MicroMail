@@ -14,8 +14,9 @@ import (
 var migrationsFS embed.FS
 
 type Store struct {
-	db *sql.DB
-	mu sync.RWMutex
+	db      *sql.DB
+	dataDir string
+	mu      sync.RWMutex
 }
 
 func Open(dataDir string) (*Store, error) {
@@ -41,7 +42,7 @@ func Open(dataDir string) (*Store, error) {
 	db.SetMaxOpenConns(1) // modernc sqlite performs best with serialized writer/reader pool or WAL
 	db.SetMaxIdleConns(1)
 
-	s := &Store{db: db}
+	s := &Store{db: db, dataDir: dataDir}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to run migrations: %w", err)

@@ -247,3 +247,40 @@ func (h *SetupHandlers) DeleteForwarder(w http.ResponseWriter, r *http.Request) 
 
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
+
+// Storage Stats & Cleanup (Admin-Only)
+
+func (h *SetupHandlers) GetStorageStats(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+
+	stats, err := h.store.GetStorageStats()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+type StorageCleanupRequest struct {
+	PurgeOlderThanDays int `json:"purge_older_than_days"`
+}
+
+func (h *SetupHandlers) CleanupStorage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+
+	var req StorageCleanupRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+
+	res, err := h.store.CleanupStorage(req.PurgeOlderThanDays)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

@@ -85,6 +85,8 @@ func (s *Server) setupRoutes() http.Handler {
 	mux.HandleFunc("POST /api/admin/forwarders", s.authMgr.RequireAuth(s.setupHdls.CreateForwarder))
 	mux.HandleFunc("PUT /api/admin/forwarders/{id}", s.authMgr.RequireAuth(s.setupHdls.UpdateForwarder))
 	mux.HandleFunc("DELETE /api/admin/forwarders/{id}", s.authMgr.RequireAuth(s.setupHdls.DeleteForwarder))
+	mux.HandleFunc("GET /api/admin/storage/stats", s.authMgr.RequireAuth(s.setupHdls.GetStorageStats))
+	mux.HandleFunc("POST /api/admin/storage/cleanup", s.authMgr.RequireAuth(s.setupHdls.CleanupStorage))
 
 	// Auth routes
 	mux.HandleFunc("POST /api/auth/login", s.authMgr.LoginHandler)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -222,45 +221,34 @@ func (s *Store) CreateDomain(domain, selector, keyPath string) (*Domain, error) 
 // DeleteDomainCascade deletes a secondary domain along with all tied accounts, messages, blobs, and forwarders.
 func (s *Store) DeleteDomainCascade(id, dataDir string) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	var dom, keyPath string
 	var isPrimary int
 	err := s.db.QueryRow(`SELECT domain, dkim_key_path, is_primary FROM domains WHERE id = ? OR LOWER(domain) = ? LIMIT 1`, id, normalizeDomain(id)).Scan(&dom, &keyPath, &isPrimary)
 	if err != nil {
+		s.mu.Unlock()
 		return "", fmt.Errorf("domain not found: %w", err)
 	}
 	if isPrimary == 1 {
+		s.mu.Unlock()
 		return "", fmt.Errorf("cannot delete the primary domain")
 	}
 
 	likePattern := "%@" + strings.ToLower(dom)
 
-	// Collect blob paths for messages belonging to users on this domain before deleting
-	var blobPaths []string
-	if dataDir != "" {
-		rows, err := s.db.Query(`
-			SELECT m.raw_blob_path
-			FROM messages m
-			JOIN users u ON m.user_id = u.id
-			WHERE LOWER(u.email) LIKE ? AND m.raw_blob_path != ''
-		`, likePattern)
-		if err == nil {
-			for rows.Next() {
-				var p string
-				if rows.Scan(&p) == nil && p != "" {
-					blobPaths = append(blobPaths, p)
-				}
-			}
-			rows.Close()
-		}
-	}
+	// Collect all raw blobs and attachments belonging to users on this domain before deleting
+	candidates := collectBlobsFromQuery(s.db, `
+		SELECT m.raw_blob_path, COALESCE(m.attachments, '[]')
+		FROM messages m
+		JOIN users u ON m.user_id = u.id
+		WHERE LOWER(u.email) LIKE ?
+	`, likePattern)
 
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return "", err
 	}
-	defer tx.Rollback()
 
 	_, _ = tx.Exec(`
 		DELETE FROM messages_fts
@@ -275,20 +263,20 @@ func (s *Store) DeleteDomainCascade(id, dataDir string) (string, error) {
 	_, _ = tx.Exec(`DELETE FROM forwarders WHERE LOWER(domain) = ?`, strings.ToLower(dom))
 	_, err = tx.Exec(`DELETE FROM domains WHERE LOWER(domain) = ?`, strings.ToLower(dom))
 	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
 		return "", err
 	}
 
 	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
 		return "", err
 	}
+	s.mu.Unlock()
 
-	if dataDir != "" {
-		for _, rel := range blobPaths {
-			_ = os.Remove(filepath.Join(dataDir, "blobs", rel))
-		}
-		if keyPath != "" {
-			_ = os.Remove(keyPath)
-		}
+	s.cleanupUnreferencedBlobs(candidates)
+	if dataDir != "" && keyPath != "" {
+		_ = os.Remove(keyPath)
 	}
 
 	return dom, nil

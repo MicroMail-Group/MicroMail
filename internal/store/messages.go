@@ -360,10 +360,30 @@ func (s *Store) VerifyAndChangeUserPassword(userID, currentPassword, newPassword
 
 func (s *Store) DeleteUser(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	candidates := collectBlobsFromQuery(s.db, `SELECT raw_blob_path, COALESCE(attachments, '[]') FROM messages WHERE user_id = ?`, id)
 
-	_, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, id)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+
+	_, _ = tx.Exec(`DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE user_id = ?)`, id)
+	_, _ = tx.Exec(`DELETE FROM email_templates WHERE user_id = ?`, id)
+	_, err = tx.Exec(`DELETE FROM users WHERE id = ?`, id)
+	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	s.cleanupUnreferencedBlobs(candidates)
+	return nil
 }
 
 func (s *Store) UpdateUserPassword(id, newPassword string) error {
@@ -921,74 +941,110 @@ func (s *Store) moveUserThreadLocked(userID, threadID, newFolder string) error {
 
 func (s *Store) DeleteMessage(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	candidates := collectBlobsFromQuery(s.db, `SELECT raw_blob_path, COALESCE(attachments, '[]') FROM messages WHERE id = ?`, id)
 
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	defer tx.Rollback()
 
 	_, _ = tx.Exec(`DELETE FROM messages_fts WHERE message_id = ?`, id)
 	_, err = tx.Exec(`DELETE FROM messages WHERE id = ?`, id)
 	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	s.cleanupUnreferencedBlobs(candidates)
+	return nil
 }
 
 func (s *Store) DeleteUserMessage(userID, id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	candidates := collectBlobsFromQuery(s.db, `SELECT raw_blob_path, COALESCE(attachments, '[]') FROM messages WHERE id = ? AND user_id = ?`, id, userID)
 
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	defer tx.Rollback()
 
 	_, _ = tx.Exec(`DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE id = ? AND user_id = ?)`, id, userID)
 	_, err = tx.Exec(`DELETE FROM messages WHERE id = ? AND user_id = ?`, id, userID)
 	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	s.cleanupUnreferencedBlobs(candidates)
+	return nil
 }
 
 func (s *Store) DeleteThread(threadID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	candidates := collectBlobsFromQuery(s.db, `SELECT raw_blob_path, COALESCE(attachments, '[]') FROM messages WHERE thread_id = ?`, threadID)
 
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	defer tx.Rollback()
 
 	_, _ = tx.Exec(`DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ?)`, threadID)
 	_, err = tx.Exec(`DELETE FROM messages WHERE thread_id = ?`, threadID)
 	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	s.cleanupUnreferencedBlobs(candidates)
+	return nil
 }
 
 func (s *Store) DeleteUserThread(userID, threadID string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	candidates := collectBlobsFromQuery(s.db, `SELECT raw_blob_path, COALESCE(attachments, '[]') FROM messages WHERE thread_id = ? AND user_id = ?`, threadID, userID)
 
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	defer tx.Rollback()
 
 	_, _ = tx.Exec(`DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages WHERE thread_id = ? AND user_id = ?)`, threadID, userID)
 	_, err = tx.Exec(`DELETE FROM messages WHERE thread_id = ? AND user_id = ?`, threadID, userID)
 	if err != nil {
+		_ = tx.Rollback()
+		s.mu.Unlock()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	s.cleanupUnreferencedBlobs(candidates)
+	return nil
 }
 
 func (s *Store) GetFolderCounts(userID string) (map[string]int, error) {

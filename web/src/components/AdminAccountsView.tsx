@@ -1,6 +1,7 @@
 import {
   Forward,
   Globe,
+  HardDrive,
   KeyRound,
   LogIn,
   Mail,
@@ -8,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -48,6 +50,28 @@ interface ForwarderItem {
   updated_at: number;
 }
 
+interface StorageStats {
+  db_size_bytes: number;
+  blobs_size_bytes: number;
+  blobs_file_count: number;
+  orphaned_file_count: number;
+  orphaned_bytes: number;
+  message_count: number;
+  trash_spam_count: number;
+}
+
+const formatBytes = (bytes: number) => {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let idx = 0;
+  let val = bytes;
+  while (val >= 1024 && idx < units.length - 1) {
+    val /= 1024;
+    idx++;
+  }
+  return `${val < 10 && idx > 0 ? val.toFixed(1) : Math.round(val)} ${units[idx]}`;
+};
+
 export const AdminAccountsView: React.FC = () => {
   const dispatch = useAppDispatch();
   const [domains, setDomains] = useState<DomainItem[]>([]);
@@ -56,6 +80,8 @@ export const AdminAccountsView: React.FC = () => {
 
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [forwarders, setForwarders] = useState<ForwarderItem[]>([]);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [isCleaningStorage, setIsCleaningStorage] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSpinning, setIsSpinning] = useState(false);
   const [search, setSearch] = useState('');
@@ -95,10 +121,11 @@ export const AdminAccountsView: React.FC = () => {
   const fetchAll = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [domRes, usrRes, fwdRes] = await Promise.all([
+      const [domRes, usrRes, fwdRes, stoRes] = await Promise.all([
         fetch('/api/admin/domains'),
         fetch('/api/admin/users'),
         fetch('/api/admin/forwarders'),
+        fetch('/api/admin/storage/stats'),
       ]);
       if (domRes.ok) {
         const domData: DomainItem[] = (await domRes.json()) || [];
@@ -113,6 +140,9 @@ export const AdminAccountsView: React.FC = () => {
       }
       if (fwdRes.ok) {
         setForwarders((await fwdRes.json()) || []);
+      }
+      if (stoRes.ok) {
+        setStorageStats(await stoRes.json());
       }
     } catch (err) {
       console.error('Failed to fetch accounts/domains:', err);
@@ -424,6 +454,43 @@ export const AdminAccountsView: React.FC = () => {
       dispatch(showToast({ message: `Deleted forwarder ${f.source_email}`, type: 'info' }));
     } catch (err: any) {
       dispatch(showToast({ message: err.message, type: 'error' }));
+    }
+  };
+
+  const handleCleanupStorage = async (purgeDays: number) => {
+    if (
+      purgeDays > 0 &&
+      !confirm(
+        `Purge Trash & Spam messages older than ${purgeDays} days, remove orphaned blobs, and compact the database?`
+      )
+    ) {
+      return;
+    }
+
+    setIsCleaningStorage(true);
+    try {
+      const res = await fetch('/api/admin/storage/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ purge_older_than_days: purgeDays }),
+      });
+      if (!res.ok) {
+        throw new Error((await res.text()) || 'Storage cleanup failed');
+      }
+      const data = await res.json();
+      await fetchAll();
+      dispatch(
+        showToast({
+          message: `Cleaned ${data.removed_orphans} orphaned file(s)${
+            data.purged_messages > 0 ? ` & purged ${data.purged_messages} old message(s)` : ''
+          } (${formatBytes(data.reclaimed_bytes)} reclaimed)`,
+          type: 'success',
+        })
+      );
+    } catch (err: any) {
+      dispatch(showToast({ message: err.message, type: 'error' }));
+    } finally {
+      setIsCleaningStorage(false);
     }
   };
 
@@ -854,6 +921,65 @@ export const AdminAccountsView: React.FC = () => {
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {/* System Storage & Cleanup */}
+        {storageStats && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center flex-shrink-0">
+                <HardDrive className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Storage & Asset Cleanup
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Database:{' '}
+                  <strong className="text-slate-600 dark:text-slate-300">
+                    {formatBytes(storageStats.db_size_bytes)}
+                  </strong>{' '}
+                  · Blobs ({storageStats.blobs_file_count}):{' '}
+                  <strong className="text-slate-600 dark:text-slate-300">
+                    {formatBytes(storageStats.blobs_size_bytes)}
+                  </strong>{' '}
+                  · Orphaned:{' '}
+                  <strong
+                    className={
+                      storageStats.orphaned_file_count > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }
+                  >
+                    {storageStats.orphaned_file_count} ({formatBytes(storageStats.orphaned_bytes)})
+                  </strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isCleaningStorage}
+                onClick={() => handleCleanupStorage(0)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span>Sweep Orphans & Vacuum</span>
+              </button>
+              {storageStats.trash_spam_count > 0 && (
+                <button
+                  type="button"
+                  disabled={isCleaningStorage}
+                  onClick={() => handleCleanupStorage(30)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/60 transition-colors disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Purge Trash/Spam &gt; 30d</span>
+                </button>
+              )}
             </div>
           </div>
         )}
