@@ -167,42 +167,57 @@ export const DNSSetupView: React.FC = () => {
   const mailHostname = dkimInfo?.hostname || `mail.${domain}`;
   const selector = dkimInfo?.selector || 'default';
   const dkimRecord = dkimInfo?.dns_record || 'v=DKIM1; k=rsa; p=...';
+  const activeDomainObj = domains.find((d) => d.domain === domain);
+  const isPrimaryDomain = domains.length === 0 || (activeDomainObj ? activeDomainObj.is_primary : true);
+  const mailSubdomain = mailHostname.endsWith(`.${domain}`)
+    ? mailHostname.slice(0, -(domain.length + 1)) || 'mail'
+    : 'mail';
 
   const dnsRows = [
-    {
-      type: 'A',
-      name: mailHostname.split('.')[0] || 'mail',
-      value: '<YOUR_PUBLIC_IP_OR_VPS_RELAY>',
-      proxy: 'DNS Only (Grey Cloud)',
-      desc: 'Direct SMTP & IMAP IP address',
-    },
+    ...(isPrimaryDomain
+      ? [
+          {
+            type: 'A',
+            name: mailSubdomain,
+            value: '<YOUR_PUBLIC_IP_OR_VPS_RELAY>',
+            proxy: 'DNS Only (Grey Cloud)',
+            desc: 'Direct SMTP & IMAP server IP (required for MX target)',
+          },
+        ]
+      : []),
     {
       type: 'MX',
       name: '@',
       value: `${mailHostname} (Priority 10)`,
       proxy: 'DNS Only (Grey Cloud)',
-      desc: 'Routes inbound email traffic to MicroMail port 25',
+      desc: isPrimaryDomain
+        ? 'Routes inbound email traffic to MicroMail port 25'
+        : `Routes inbound email for ${domain} to your primary mail server (${mailHostname})`,
     },
-    {
-      type: 'CNAME',
-      name: 'mail',
-      value: '<TUNNEL_ID>.cfargotunnel.com',
-      proxy: 'Proxied (Orange Cloud)',
-      desc: 'Cloudflare Tunnel for Webmail & Addon Store HTTP (:8080)',
-    },
+    ...(isPrimaryDomain
+      ? [
+          {
+            type: 'CNAME',
+            name: 'webmail',
+            value: '<TUNNEL_ID>.cfargotunnel.com',
+            proxy: 'Proxied (Orange Cloud)',
+            desc: `Optional: Cloudflare Tunnel for Webmail UI (:8080) — use a separate subdomain from "${mailSubdomain}"`,
+          },
+        ]
+      : []),
     {
       type: 'TXT',
       name: '@',
       value: 'v=spf1 mx -all',
       proxy: 'DNS Only',
-      desc: 'SPF: Authorizes mail server to send on behalf of domain',
+      desc: `SPF: Authorizes ${mailHostname} (via MX) to send mail for ${domain}`,
     },
     {
       type: 'TXT',
       name: `${selector}._domainkey`,
       value: dkimRecord,
       proxy: 'DNS Only',
-      desc: 'DKIM: Auto-generated 2048-bit RSA public signing key',
+      desc: `DKIM: Unique 2048-bit RSA public signing key for ${domain}`,
     },
     {
       type: 'TXT',
@@ -458,8 +473,15 @@ export const DNSSetupView: React.FC = () => {
 
         {/* 4. Cloudflare DNS Reference Table */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-800 dark:text-slate-200">
-            Recommended Cloudflare DNS Records for {domain}
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-1">
+            <div className="font-bold text-sm text-slate-800 dark:text-slate-200">
+              Recommended DNS Records for {domain}
+            </div>
+            <p className="text-[11px] text-slate-400 font-normal">
+              {isPrimaryDomain
+                ? `Use "${mailSubdomain}" (A record, DNS Only) for SMTP/IMAP/MX. If using a Cloudflare Tunnel for the web UI, point a separate subdomain (e.g. "webmail") to the tunnel — never create both an A and CNAME record for the same subdomain.`
+                : `Additional domains share your primary mail server (${mailHostname}), so no A or CNAME records are needed on ${domain} — only MX, SPF, DKIM, and DMARC.`}
+            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

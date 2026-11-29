@@ -245,13 +245,18 @@ func (h *DiagnosticsHandler) SendTestEmail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	senderDomain := h.cfg.MailDomain
+	if parts := strings.SplitN(user.Email, "@", 2); len(parts) == 2 && parts[1] != "" {
+		senderDomain = parts[1]
+	}
+
 	subject := fmt.Sprintf("MicroMail Diagnostic Delivery Test [%s]", time.Now().Format("15:04:05"))
 	bodyText := fmt.Sprintf(
 		"Hello!\n\nThis is an automated diagnostic email from your MicroMail server (%s).\n\nDetails:\n- Sent by: %s\n- Hostname: %s\n- Domain: %s\n- Time: %s\n- DKIM Signature: Active (2048-bit RSA)\n\nIf you received this in your inbox, your outbound MX resolution, STARTTLS encryption, and DKIM signing are functioning with 10/10 deliverability!\n\n--\nMicroMail Engine",
 		h.cfg.MailHostname,
 		user.Email,
 		h.cfg.MailHostname,
-		h.cfg.MailDomain,
+		senderDomain,
 		time.Now().Format(time.RFC1123),
 	)
 
@@ -269,7 +274,7 @@ func (h *DiagnosticsHandler) SendTestEmail(w http.ResponseWriter, r *http.Reques
 		</div>`,
 		user.Email,
 		h.cfg.MailHostname,
-		h.cfg.MailDomain,
+		senderDomain,
 		time.Now().Format(time.RFC1123),
 	)
 

@@ -180,7 +180,17 @@ func (s *SMTPServer) resolveLocalUser(rcpt string) (*store.User, error) {
 	// System role addresses are strictly isolated to the dedicated postmaster mailbox.
 	// They must NEVER be delivered to regular user inboxes or AdminEmail.
 	if isSystemRoleAddress(localPart) {
-		// Dedicated postmaster on configured domain
+		// Check if the recipient's own domain has a dedicated postmaster mailbox
+		if len(parts) == 2 {
+			rcptDomain := strings.ToLower(strings.TrimSpace(parts[1]))
+			if rcptDomain != "" && rcptDomain != "localhost" {
+				if pm, err := s.store.GetUserByEmail("postmaster@" + rcptDomain); err == nil && pm != nil {
+					return pm, nil
+				}
+			}
+		}
+
+		// Dedicated postmaster on configured primary domain
 		if s.cfg.MailDomain != "" && s.cfg.MailDomain != "localhost" {
 			pmEmail := "postmaster@" + strings.ToLower(s.cfg.MailDomain)
 			if pm, err := s.store.GetUserByEmail(pmEmail); err == nil && pm != nil {
