@@ -99,6 +99,30 @@ func (s *Store) migrate() error {
 			updated_at INTEGER NOT NULL
 		)
 	`)
+	_, _ = s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS domains (
+			id TEXT PRIMARY KEY,
+			domain TEXT UNIQUE NOT NULL,
+			dkim_selector TEXT NOT NULL DEFAULT 'default',
+			dkim_key_path TEXT NOT NULL DEFAULT '',
+			is_primary INTEGER NOT NULL DEFAULT 0,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at INTEGER NOT NULL
+		)
+	`)
+	_, _ = s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS forwarders (
+			id TEXT PRIMARY KEY,
+			source_email TEXT UNIQUE NOT NULL,
+			domain TEXT NOT NULL,
+			destinations TEXT NOT NULL DEFAULT '[]',
+			keep_copy INTEGER NOT NULL DEFAULT 0,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)
+	`)
+	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_forwarders_domain ON forwarders(domain)`)
 	_, _ = s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_email_templates_user_id ON email_templates(user_id)`)
 
 	// High-performance secondary indexes for mail threading, fast lookups, and unread counts

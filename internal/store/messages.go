@@ -379,6 +379,14 @@ func (s *Store) UpdateUserPassword(id, newPassword string) error {
 	return err
 }
 
+func (s *Store) UpdateUserDisplayName(id, displayName string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`UPDATE users SET display_name = ? WHERE id = ?`, strings.TrimSpace(displayName), id)
+	return err
+}
+
 func (s *Store) CountUsers() (int, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

@@ -107,4 +107,17 @@ func TestDKIMAndMIME(t *testing.T) {
 	if len(newAtts) == 0 {
 		t.Errorf("expected newAtts to be populated from raw blob")
 	}
+
+	// 6. Test DKIMRegistry per-domain key loading
+	reg := NewDKIMRegistry(tempDir, "default", dkimMgr)
+	secMgr, err := reg.GetOrLoad("second.org", "mail", "")
+	if err != nil {
+		t.Fatalf("GetOrLoad second.org failed: %v", err)
+	}
+	if secMgr.Domain != "second.org" || secMgr.Selector != "mail" || secMgr.PrivateKey == nil {
+		t.Errorf("unexpected secondary DKIMManager: %+v", secMgr)
+	}
+	if got := reg.Get("second.org"); got == nil || got.Domain != "second.org" {
+		t.Errorf("expected reg.Get(second.org) to return second.org manager")
+	}
 }

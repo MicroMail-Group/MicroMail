@@ -53,8 +53,17 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 
 	resolver := net.DefaultResolver
 
+	targetDomain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if targetDomain == "" {
+		targetDomain = h.cfg.MailDomain
+	}
+	dkimSelector := h.cfg.DKIMSelector
+	if domRec, err := h.store.GetDomain(targetDomain); err == nil && domRec != nil && domRec.DKIMSelector != "" {
+		dkimSelector = domRec.DKIMSelector
+	}
+
 	report := DiagnosticReport{
-		Domain:    h.cfg.MailDomain,
+		Domain:    targetDomain,
 		Hostname:  h.cfg.MailHostname,
 		Timestamp: time.Now().Unix(),
 		AllPassed: true,
@@ -93,12 +102,12 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 	}
 
 	// 2. DNS MX Check
-	mxRecords, err := resolver.LookupMX(ctx, h.cfg.MailDomain)
+	mxRecords, err := resolver.LookupMX(ctx, targetDomain)
 	if err != nil || len(mxRecords) == 0 {
 		report.AllPassed = false
 		report.DNSChecks = append(report.DNSChecks, CheckItem{
 			Name:    "MX Record",
-			Target:  h.cfg.MailDomain,
+			Target:  targetDomain,
 			Status:  "error",
 			Message: "No MX records found for domain",
 			Details: fmt.Sprintf("Error: %v. Add MX record pointing to %s", err, h.cfg.MailHostname),
@@ -117,14 +126,14 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		if matched {
 			report.DNSChecks = append(report.DNSChecks, CheckItem{
 				Name:    "MX Record",
-				Target:  h.cfg.MailDomain,
+				Target:  targetDomain,
 				Status:  "ok",
 				Message: fmt.Sprintf("Active MX: %s", strings.Join(mxHosts, ", ")),
 			})
 		} else {
 			report.DNSChecks = append(report.DNSChecks, CheckItem{
 				Name:    "MX Record",
-				Target:  h.cfg.MailDomain,
+				Target:  targetDomain,
 				Status:  "warning",
 				Message: fmt.Sprintf("Found MX: %s (Expected: %s)", strings.Join(mxHosts, ", "), h.cfg.MailHostname),
 			})
@@ -152,7 +161,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 	}
 
 	// 4. DNS SPF Check
-	txtRecords, err := resolver.LookupTXT(ctx, h.cfg.MailDomain)
+	txtRecords, err := resolver.LookupTXT(ctx, targetDomain)
 	spfFound := false
 	var spfVal string
 	if err == nil {
@@ -168,7 +177,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 	if spfFound {
 		report.DNSChecks = append(report.DNSChecks, CheckItem{
 			Name:    "SPF TXT Record",
-			Target:  h.cfg.MailDomain,
+			Target:  targetDomain,
 			Status:  "ok",
 			Message: "Valid SPF record detected",
 			Details: spfVal,
@@ -176,7 +185,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 	} else {
 		report.DNSChecks = append(report.DNSChecks, CheckItem{
 			Name:    "SPF TXT Record",
-			Target:  h.cfg.MailDomain,
+			Target:  targetDomain,
 			Status:  "warning",
 			Message: "No SPF record (v=spf1 ...) detected in DNS",
 			Details: "Add TXT @ with value 'v=spf1 mx -all' in Cloudflare",
@@ -184,7 +193,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 	}
 
 	// 5. DNS DKIM Check
-	dkimHost := fmt.Sprintf("%s._domainkey.%s", h.cfg.DKIMSelector, h.cfg.MailDomain)
+	dkimHost := fmt.Sprintf("%s._domainkey.%s", dkimSelector, targetDomain)
 	dkimTxts, err := resolver.LookupTXT(ctx, dkimHost)
 	dkimFound := false
 	var dkimVal string
@@ -212,7 +221,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 			Target:  dkimHost,
 			Status:  "warning",
 			Message: "DKIM public key not detected yet (DNS propagation may take a few minutes)",
-			Details: "Add TXT " + h.cfg.DKIMSelector + "._domainkey in Cloudflare",
+			Details: "Add TXT " + dkimSelector + "._domainkey in Cloudflare",
 		})
 	}
 

@@ -70,12 +70,23 @@ func main() {
 		log.Println("[Store] Mailbox isolation and user segmentation verified")
 	}
 
-	// 4. DKIM initialization
+	// 4. DKIM initialization & multi-domain registry
 	dkimMgr, err := mail.LoadOrGenerateDKIM(cfg.DKIMPrivateKeyPath, cfg.DKIMSelector, cfg.MailDomain)
 	if err != nil {
 		log.Printf("[DKIM] Warning: Could not initialize DKIM: %v", err)
 	} else {
 		log.Printf("[DKIM] Selector '%s' ready. DNS TXT record:\n  %s", dkimMgr.Selector, dkimMgr.DNSRecord)
+	}
+	dkimReg := mail.NewDKIMRegistry(cfg.DataDir, cfg.DKIMSelector, dkimMgr)
+	if cfg.MailDomain != "" && cfg.MailDomain != "localhost" {
+		_, _ = st.EnsurePrimaryDomain(cfg.MailDomain, cfg.DKIMSelector, cfg.DKIMPrivateKeyPath)
+	}
+	if domains, err := st.ListDomains(); err == nil {
+		for _, d := range domains {
+			if _, err := dkimReg.GetOrLoad(d.Domain, d.DKIMSelector, d.DKIMKeyPath); err != nil {
+				log.Printf("[DKIM] Warning: Could not load DKIM for domain %s: %v", d.Domain, err)
+			}
+		}
 	}
 
 	// 5. SSE Broadcaster
@@ -95,6 +106,7 @@ func main() {
 
 	// 8. Outbound Mail Queue
 	outbound := mail.NewOutboundQueue(cfg, st, dkimMgr)
+	outbound.SetDKIMRegistry(dkimReg)
 
 	// 9. Inbound SMTP Server (:25)
 	smtpIn := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, false)
@@ -123,8 +135,10 @@ func main() {
 	// 12. Webmail & Addon Store HTTP Server (:8080)
 	authMgr := web.NewAuthManager(st)
 	mailHdls := web.NewMailHandlers(cfg, st, outbound, broadcaster, dkimMgr)
+	mailHdls.SetDKIMRegistry(dkimReg)
 	storeHdls := web.NewStoreHandlers(addonMgr, st, wasmRunner)
 	setupHdls := web.NewSetupHandlers(cfg, st, authMgr, dkimMgr)
+	setupHdls.SetDKIMRegistry(dkimReg)
 	diagHdls := web.NewDiagnosticsHandler(cfg, st, outbound, dkimMgr)
 	webSrv := web.NewServer(cfg, st, authMgr, mailHdls, storeHdls, setupHdls, diagHdls, broadcaster, addonMgr)
 

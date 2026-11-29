@@ -146,6 +146,9 @@ func (s *SMTPServer) isLocalDomain(domain string) bool {
 	if s.cfg.MailHostname != "" && d == strings.ToLower(strings.TrimSpace(s.cfg.MailHostname)) {
 		return true
 	}
+	if s.store != nil && s.store.IsLocalDomain(d) {
+		return true
+	}
 	if d == "localhost" || d == "127.0.0.1" {
 		return true
 	}
@@ -236,8 +239,10 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 		}
 	}
 
-	// 2. Verify mailbox exists locally (or is valid system role address)
-	if _, err := s.server.resolveLocalUser(cleanTo); err != nil {
+	// 2. Verify mailbox or forwarder exists locally (or is valid system role address)
+	_, userErr := s.server.resolveLocalUser(cleanTo)
+	fwd, fwdErr := s.server.store.GetForwarderBySource(cleanTo)
+	if userErr != nil && (fwdErr != nil || fwd == nil) {
 		return &smtp.SMTPError{
 			Code:         550,
 			EnhancedCode: smtp.EnhancedCode{5, 1, 1},
@@ -364,13 +369,13 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 		blobRelPath = ""
 	}
 
-	// Match recipients with local users
-	for _, rcpt := range recipients {
-		user, err := s.resolveLocalUser(rcpt)
-		if err != nil || user == nil {
-			log.Printf("[SMTP] Inbound delivery skipped: local recipient <%s> could not be resolved", rcpt)
-			continue
+	// Match recipients with local users and forwarder rules
+	deliveredUserIDs := make(map[string]bool)
+	deliverToLocalUser := func(user *store.User) {
+		if user == nil || deliveredUserIDs[user.ID] {
+			return
 		}
+		deliveredUserIDs[user.ID] = true
 
 		var atts []store.AttachmentMeta
 		for _, a := range parsed.Attachments {
@@ -379,6 +384,7 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 				ContentType: a.ContentType,
 				Size:        a.Size,
 				Path:        a.Path,
+				ContentID:   a.ContentID,
 			})
 		}
 
@@ -403,13 +409,51 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 
 		if err := s.store.CreateMessage(msg); err != nil {
 			log.Printf("[SMTP] Error storing message for user %s: %v", user.Email, err)
-			continue
+			return
 		}
 
 		// Broadcast real-time SSE notification
 		if s.notifier != nil {
 			s.notifier.Broadcast(user.ID, "NEW_MAIL", msg)
 		}
+	}
+
+	alreadyForwarded := parsed.Headers["X-MicroMail-Forwarded-For"] != ""
+
+	for _, rcpt := range recipients {
+		fwd, fwdErr := s.store.GetForwarderBySource(rcpt)
+		if fwdErr == nil && fwd != nil && !alreadyForwarded {
+			var externalDests []string
+			for _, dest := range fwd.Destinations {
+				destDom := extractDomain(dest)
+				if s.isLocalDomain(destDom) {
+					if destUser, uErr := s.resolveLocalUser(dest); uErr == nil && destUser != nil {
+						deliverToLocalUser(destUser)
+					} else {
+						log.Printf("[Forwarder] Local destination <%s> for <%s> not found", dest, rcpt)
+					}
+				} else {
+					externalDests = append(externalDests, dest)
+				}
+			}
+
+			if len(externalDests) > 0 && s.outbound != nil {
+				s.outbound.ForwardRaw(fwd.Domain, rcpt, externalDests, raw)
+			}
+
+			if !fwd.KeepCopy {
+				continue
+			}
+		}
+
+		user, err := s.resolveLocalUser(rcpt)
+		if err != nil || user == nil {
+			if fwdErr != nil {
+				log.Printf("[SMTP] Inbound delivery skipped: local recipient <%s> could not be resolved", rcpt)
+			}
+			continue
+		}
+		deliverToLocalUser(user)
 	}
 
 	return nil

@@ -20,11 +20,12 @@ import (
 )
 
 type MailHandlers struct {
-	cfg      *config.Config
-	store    *store.Store
-	outbound *mail.OutboundQueue
+	cfg         *config.Config
+	store       *store.Store
+	outbound    *mail.OutboundQueue
 	broadcaster *SSEBroadcaster
-	dkimMgr  *mail.DKIMManager
+	dkimMgr     *mail.DKIMManager
+	dkimReg     *mail.DKIMRegistry
 }
 
 func NewMailHandlers(cfg *config.Config, s *store.Store, outbound *mail.OutboundQueue, b *SSEBroadcaster, dkimMgr *mail.DKIMManager) *MailHandlers {
@@ -35,6 +36,10 @@ func NewMailHandlers(cfg *config.Config, s *store.Store, outbound *mail.Outbound
 		broadcaster: b,
 		dkimMgr:     dkimMgr,
 	}
+}
+
+func (h *MailHandlers) SetDKIMRegistry(reg *mail.DKIMRegistry) {
+	h.dkimReg = reg
 }
 
 func (h *MailHandlers) GetFolders(w http.ResponseWriter, r *http.Request) {
@@ -382,17 +387,39 @@ func (h *MailHandlers) DownloadBlob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *MailHandlers) GetDKIMInfo(w http.ResponseWriter, r *http.Request) {
-	if h.dkimMgr == nil {
+	targetDomain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if targetDomain == "" {
+		targetDomain = h.cfg.MailDomain
+	}
+
+	mgr := h.dkimMgr
+	if h.dkimReg != nil {
+		if domRec, err := h.store.GetDomain(targetDomain); err == nil && domRec != nil {
+			if loaded, err := h.dkimReg.GetOrLoad(domRec.Domain, domRec.DKIMSelector, domRec.DKIMKeyPath); err == nil {
+				mgr = loaded
+			}
+		} else if m := h.dkimReg.Get(targetDomain); m != nil && strings.EqualFold(m.Domain, targetDomain) {
+			mgr = m
+		}
+	}
+
+	if mgr == nil {
 		http.Error(w, "DKIM not configured", http.StatusNotFound)
 		return
 	}
 
+	selector := mgr.Selector
+	if selector == "" {
+		selector = h.cfg.DKIMSelector
+	}
+
 	info := map[string]string{
-		"domain":     h.cfg.MailDomain,
-		"selector":   h.cfg.DKIMSelector,
-		"dns_name":   fmt.Sprintf("%s._domainkey.%s", h.cfg.DKIMSelector, h.cfg.MailDomain),
-		"dns_record": h.dkimMgr.DNSRecord,
-		"public_key": h.dkimMgr.PublicKeyB64,
+		"domain":     targetDomain,
+		"hostname":   h.cfg.MailHostname,
+		"selector":   selector,
+		"dns_name":   fmt.Sprintf("%s._domainkey.%s", selector, targetDomain),
+		"dns_record": mgr.DNSRecord,
+		"public_key": mgr.PublicKeyB64,
 	}
 	writeJSON(w, http.StatusOK, info)
 }

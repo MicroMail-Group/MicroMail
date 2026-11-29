@@ -32,8 +32,19 @@ interface DiagnosticReport {
   all_passed: boolean;
 }
 
+interface DomainSummary {
+  id: string;
+  domain: string;
+  is_primary: boolean;
+  user_count: number;
+  forwarder_count: number;
+  message_count: number;
+}
+
 export const DNSSetupView: React.FC = () => {
   const dispatch = useAppDispatch();
+  const [domains, setDomains] = useState<DomainSummary[]>([]);
+  const [selectedDomain, setSelectedDomain] = useState<string>('');
   const [dkimInfo, setDkimInfo] = useState<any>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -47,17 +58,34 @@ export const DNSSetupView: React.FC = () => {
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  const fetchDkim = useCallback(() => {
-    fetch('/api/system/dkim')
+  const fetchDomains = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/domains');
+      if (res.ok) {
+        const list: DomainSummary[] = (await res.json()) || [];
+        setDomains(list);
+        if (list.length > 0) {
+          setSelectedDomain((prev) => prev || list[0].domain);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load domains:', err);
+    }
+  }, []);
+
+  const fetchDkim = useCallback((dom?: string) => {
+    const query = dom ? `?domain=${encodeURIComponent(dom)}` : '';
+    fetch(`/api/system/dkim${query}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => setDkimInfo(data))
       .catch((err) => console.error(err));
   }, []);
 
-  const runDiagnosticsProbe = useCallback(async () => {
+  const runDiagnosticsProbe = useCallback(async (dom?: string) => {
     setIsRunningDiag(true);
     try {
-      const res = await fetch('/api/system/diagnostics');
+      const query = dom ? `?domain=${encodeURIComponent(dom)}` : '';
+      const res = await fetch(`/api/system/diagnostics${query}`);
       if (res.ok) {
         const data = await res.json();
         setDiagnostics(data);
@@ -74,7 +102,7 @@ export const DNSSetupView: React.FC = () => {
     setIsSpinningDiag(true);
     const minTimer = new Promise((resolve) => setTimeout(resolve, 650));
     try {
-      await runDiagnosticsProbe();
+      await runDiagnosticsProbe(selectedDomain);
       await minTimer;
       dispatch(showToast({ message: 'Diagnostics probe completed', type: 'success' }));
     } catch (err) {
@@ -86,9 +114,13 @@ export const DNSSetupView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchDkim();
-    runDiagnosticsProbe();
-  }, [runDiagnosticsProbe, fetchDkim]);
+    fetchDomains();
+  }, [fetchDomains]);
+
+  useEffect(() => {
+    fetchDkim(selectedDomain);
+    runDiagnosticsProbe(selectedDomain);
+  }, [selectedDomain, runDiagnosticsProbe, fetchDkim]);
 
   const copyToClipboard = async (text: string, keyName: string) => {
     await copyTextToClipboard(text);
@@ -131,14 +163,15 @@ export const DNSSetupView: React.FC = () => {
     }
   };
 
-  const domain = dkimInfo?.domain || 'yourdomain.com';
+  const domain = selectedDomain || dkimInfo?.domain || 'yourdomain.com';
+  const mailHostname = dkimInfo?.hostname || `mail.${domain}`;
   const selector = dkimInfo?.selector || 'default';
   const dkimRecord = dkimInfo?.dns_record || 'v=DKIM1; k=rsa; p=...';
 
   const dnsRows = [
     {
       type: 'A',
-      name: 'mail',
+      name: mailHostname.split('.')[0] || 'mail',
       value: '<YOUR_PUBLIC_IP_OR_VPS_RELAY>',
       proxy: 'DNS Only (Grey Cloud)',
       desc: 'Direct SMTP & IMAP IP address',
@@ -146,7 +179,7 @@ export const DNSSetupView: React.FC = () => {
     {
       type: 'MX',
       name: '@',
-      value: `mail.${domain} (Priority 10)`,
+      value: `${mailHostname} (Priority 10)`,
       proxy: 'DNS Only (Grey Cloud)',
       desc: 'Routes inbound email traffic to MicroMail port 25',
     },
@@ -212,6 +245,50 @@ export const DNSSetupView: React.FC = () => {
             <span>{isRunningDiag || isSpinningDiag ? 'Probing...' : 'Run Diagnostics Probe'}</span>
           </button>
         </div>
+
+        {/* Multi-Domain Switcher & Per-Domain Stats */}
+        {domains.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {domains.map((dom) => {
+                const active = domain === dom.domain;
+                return (
+                  <button
+                    key={dom.id}
+                    type="button"
+                    onClick={() => setSelectedDomain(dom.domain)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all flex items-center gap-2 ${
+                      active
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="font-mono">{dom.domain}</span>
+                    {dom.is_primary && (
+                      <span
+                        className={`px-1.5 py-0.5 text-[10px] rounded font-semibold ${
+                          active
+                            ? 'bg-white/20 text-white dark:bg-slate-900/15 dark:text-slate-900'
+                            : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        }`}
+                      >
+                        Primary
+                      </span>
+                    )}
+                    <span
+                      className={`text-[11px] font-normal ${
+                        active ? 'text-white/75 dark:text-slate-600' : 'text-slate-400'
+                      }`}
+                    >
+                      {dom.user_count}m · {dom.forwarder_count}f · {dom.message_count} msgs
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* 1. Live Port Status & Service Health */}
         <div className="space-y-3">

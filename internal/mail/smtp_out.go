@@ -31,6 +31,7 @@ type OutboundQueue struct {
 	cfg     *config.Config
 	store   *store.Store
 	dkimMgr *DKIMManager
+	dkimReg *DKIMRegistry
 }
 
 func NewOutboundQueue(cfg *config.Config, s *store.Store, dkimMgr *DKIMManager) *OutboundQueue {
@@ -41,15 +42,63 @@ func NewOutboundQueue(cfg *config.Config, s *store.Store, dkimMgr *DKIMManager) 
 	}
 }
 
+func (q *OutboundQueue) SetDKIMRegistry(reg *DKIMRegistry) {
+	q.dkimReg = reg
+}
+
+func extractDomain(addr string) string {
+	clean := strings.TrimSpace(strings.Trim(addr, "<>"))
+	if idx := strings.LastIndex(clean, "@"); idx != -1 && idx < len(clean)-1 {
+		return strings.ToLower(strings.TrimSpace(clean[idx+1:]))
+	}
+	return ""
+}
+
+func (q *OutboundQueue) isLocalDomain(domain string) bool {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	if d == "" {
+		return false
+	}
+	if q.cfg.MailDomain != "" && d == strings.ToLower(strings.TrimSpace(q.cfg.MailDomain)) {
+		return true
+	}
+	if q.store != nil && q.store.IsLocalDomain(d) {
+		return true
+	}
+	return false
+}
+
 func (q *OutboundQueue) SignDKIM(rawMIME []byte) ([]byte, error) {
-	if q.dkimMgr == nil || q.dkimMgr.PrivateKey == nil {
+	return q.SignDKIMForDomain(q.cfg.MailDomain, rawMIME)
+}
+
+func (q *OutboundQueue) SignDKIMForDomain(domain string, rawMIME []byte) ([]byte, error) {
+	mgr := q.dkimMgr
+	if q.dkimReg != nil {
+		if domMgr := q.dkimReg.Get(domain); domMgr != nil {
+			mgr = domMgr
+		}
+	}
+	if mgr == nil || mgr.PrivateKey == nil {
 		return rawMIME, nil
 	}
 
+	signDomain := mgr.Domain
+	if signDomain == "" {
+		signDomain = domain
+	}
+	if signDomain == "" {
+		signDomain = q.cfg.MailDomain
+	}
+	selector := mgr.Selector
+	if selector == "" {
+		selector = q.cfg.DKIMSelector
+	}
+
 	options := &dkim.SignOptions{
-		Domain:   q.cfg.MailDomain,
-		Selector: q.cfg.DKIMSelector,
-		Signer:   q.dkimMgr.PrivateKey,
+		Domain:   signDomain,
+		Selector: selector,
+		Signer:   mgr.PrivateKey,
 		Hash:     crypto.SHA256,
 		HeaderKeys: []string{
 			"From", "To", "Subject", "Date", "Message-ID",
@@ -66,8 +115,13 @@ func (q *OutboundQueue) SignDKIM(rawMIME []byte) ([]byte, error) {
 }
 
 func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients []string, rawMIME []byte, threadID ...string) error {
-	// Sign with DKIM
-	signedData, err := q.SignDKIM(rawMIME)
+	senderDomain := extractDomain(from)
+	if senderDomain == "" {
+		senderDomain = q.cfg.MailDomain
+	}
+
+	// Sign with DKIM for the sender's domain
+	signedData, err := q.SignDKIMForDomain(senderDomain, rawMIME)
 	if err != nil {
 		log.Printf("[Outbound] DKIM signing error: %v, sending unsigned", err)
 		signedData = rawMIME
@@ -112,8 +166,8 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 
 	// Deliver to each domain
 	for domain, domainRcpts := range domainMap {
-		// If domain is local domain, deliver locally
-		if domain == strings.ToLower(q.cfg.MailDomain) {
+		// If domain is a local domain, deliver locally
+		if q.isLocalDomain(domain) {
 			for _, localRcpt := range domainRcpts {
 				localUser, err := q.store.GetUserByEmail(localRcpt)
 				if err == nil && localUser != nil {
@@ -150,6 +204,44 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 	}
 
 	return nil
+}
+
+// ForwardRaw relays an inbound message to external forwarder destinations.
+// It prepends a loop-prevention header and uses a local envelope sender on fromDomain
+// so SPF checks pass on external providers.
+func (q *OutboundQueue) ForwardRaw(fromDomain, originalFor string, externalRecipients []string, rawMIME []byte) {
+	if len(externalRecipients) == 0 {
+		return
+	}
+
+	dom := strings.ToLower(strings.TrimSpace(fromDomain))
+	if dom == "" {
+		dom = q.cfg.MailDomain
+	}
+	envelopeFrom := "postmaster@" + dom
+
+	// Prepend loop-prevention header
+	forwardedMIME := append([]byte(fmt.Sprintf("X-MicroMail-Forwarded-For: %s\r\n", originalFor)), rawMIME...)
+	if signed, err := q.SignDKIMForDomain(dom, forwardedMIME); err == nil {
+		forwardedMIME = signed
+	}
+
+	domainMap := make(map[string][]string)
+	for _, rcpt := range externalRecipients {
+		if d := extractDomain(rcpt); d != "" {
+			domainMap[d] = append(domainMap[d], rcpt)
+		}
+	}
+
+	for destDom, rcpts := range domainMap {
+		go func(d string, r []string, data []byte) {
+			if err := q.deliverToDomain(d, envelopeFrom, r, data); err != nil {
+				log.Printf("[Forwarder] External forward to %s (%v) failed: %v", d, r, err)
+			} else {
+				log.Printf("[Forwarder] Forwarded mail for %s to %v", originalFor, r)
+			}
+		}(destDom, rcpts, forwardedMIME)
+	}
 }
 
 func (q *OutboundQueue) deliverToDomain(domain, from string, recipients []string, data []byte) error {
@@ -247,8 +339,13 @@ func (q *OutboundQueue) ComposeAndSend(user *store.User, to []string, cc []strin
 		threadID = replyContext[1]
 	}
 
+	senderDomain := extractDomain(from)
+	if senderDomain == "" {
+		senderDomain = q.cfg.MailDomain
+	}
+
 	dateStr := time.Now().UTC().Format(time.RFC1123Z)
-	messageID := fmt.Sprintf("<%d.%s@%s>", time.Now().UnixNano(), user.ID, q.cfg.MailDomain)
+	messageID := fmt.Sprintf("<%d.%s@%s>", time.Now().UnixNano(), user.ID, senderDomain)
 
 	var b bytes.Buffer
 	b.WriteString(fmt.Sprintf("From: %s\r\n", from))

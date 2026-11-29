@@ -9,15 +9,109 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 )
 
 type DKIMManager struct {
-	Selector    string
-	Domain      string
-	KeyPath     string
-	PrivateKey  *rsa.PrivateKey
-	DNSRecord   string
+	Selector     string
+	Domain       string
+	KeyPath      string
+	PrivateKey   *rsa.PrivateKey
+	DNSRecord    string
 	PublicKeyB64 string
+}
+
+// DKIMRegistry manages per-domain DKIM signing keys and DNS records.
+type DKIMRegistry struct {
+	mu              sync.RWMutex
+	dataDir         string
+	defaultSelector string
+	primaryDomain   string
+	managers        map[string]*DKIMManager
+}
+
+func NewDKIMRegistry(dataDir, defaultSelector string, primaryMgr *DKIMManager) *DKIMRegistry {
+	if defaultSelector == "" {
+		defaultSelector = "default"
+	}
+	reg := &DKIMRegistry{
+		dataDir:         dataDir,
+		defaultSelector: defaultSelector,
+		managers:        make(map[string]*DKIMManager),
+	}
+	if primaryMgr != nil && primaryMgr.Domain != "" {
+		dom := strings.ToLower(strings.TrimSpace(primaryMgr.Domain))
+		reg.primaryDomain = dom
+		reg.managers[dom] = primaryMgr
+	}
+	return reg
+}
+
+func (r *DKIMRegistry) SetPrimary(mgr *DKIMManager) {
+	if r == nil || mgr == nil || mgr.Domain == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	dom := strings.ToLower(strings.TrimSpace(mgr.Domain))
+	r.primaryDomain = dom
+	r.managers[dom] = mgr
+}
+
+func (r *DKIMRegistry) Get(domain string) *DKIMManager {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	if mgr, ok := r.managers[dom]; ok {
+		return mgr
+	}
+	if r.primaryDomain != "" {
+		return r.managers[r.primaryDomain]
+	}
+	return nil
+}
+
+func (r *DKIMRegistry) GetOrLoad(domain, selector, keyPath string) (*DKIMManager, error) {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	if dom == "" {
+		return nil, fmt.Errorf("domain cannot be empty")
+	}
+	if selector == "" {
+		selector = r.defaultSelector
+	}
+	if keyPath == "" {
+		keyPath = filepath.Join(r.dataDir, "dkim", dom+".private.pem")
+	}
+
+	r.mu.RLock()
+	if mgr, ok := r.managers[dom]; ok {
+		r.mu.RUnlock()
+		return mgr, nil
+	}
+	r.mu.RUnlock()
+
+	mgr, err := LoadOrGenerateDKIM(keyPath, selector, dom)
+	if err != nil {
+		return nil, err
+	}
+
+	r.mu.Lock()
+	r.managers[dom] = mgr
+	r.mu.Unlock()
+	return mgr, nil
+}
+
+func (r *DKIMRegistry) Remove(domain string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.managers, strings.ToLower(strings.TrimSpace(domain)))
 }
 
 func LoadOrGenerateDKIM(keyPath, selector, domain string) (*DKIMManager, error) {

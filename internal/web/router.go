@@ -72,9 +72,19 @@ func (s *Server) setupRoutes() http.Handler {
 	// Admin Accounts Management routes
 	mux.HandleFunc("GET /api/admin/users", s.authMgr.RequireAuth(s.setupHdls.ListUsers))
 	mux.HandleFunc("POST /api/admin/users", s.authMgr.RequireAuth(s.setupHdls.CreateUser))
+	mux.HandleFunc("PUT /api/admin/users/{id}", s.authMgr.RequireAuth(s.setupHdls.UpdateUser))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.authMgr.RequireAuth(s.setupHdls.DeleteUser))
 	mux.HandleFunc("POST /api/admin/users/{id}/password", s.authMgr.RequireAuth(s.setupHdls.UpdateUserPassword))
 	mux.HandleFunc("POST /api/admin/users/{id}/switch", s.authMgr.RequireAuth(s.setupHdls.SwitchUser))
+
+	// Admin Domains & Forwarders routes
+	mux.HandleFunc("GET /api/admin/domains", s.authMgr.RequireAuth(s.setupHdls.ListDomains))
+	mux.HandleFunc("POST /api/admin/domains", s.authMgr.RequireAuth(s.setupHdls.CreateDomain))
+	mux.HandleFunc("DELETE /api/admin/domains/{id}", s.authMgr.RequireAuth(s.setupHdls.DeleteDomain))
+	mux.HandleFunc("GET /api/admin/forwarders", s.authMgr.RequireAuth(s.setupHdls.ListForwarders))
+	mux.HandleFunc("POST /api/admin/forwarders", s.authMgr.RequireAuth(s.setupHdls.CreateForwarder))
+	mux.HandleFunc("PUT /api/admin/forwarders/{id}", s.authMgr.RequireAuth(s.setupHdls.UpdateForwarder))
+	mux.HandleFunc("DELETE /api/admin/forwarders/{id}", s.authMgr.RequireAuth(s.setupHdls.DeleteForwarder))
 
 	// Auth routes
 	mux.HandleFunc("POST /api/auth/login", s.authMgr.LoginHandler)

@@ -21,6 +21,7 @@ type SetupHandlers struct {
 	store   *store.Store
 	authMgr *AuthManager
 	dkimMgr *mail.DKIMManager
+	dkimReg *mail.DKIMRegistry
 }
 
 func NewSetupHandlers(cfg *config.Config, s *store.Store, authMgr *AuthManager, dkimMgr *mail.DKIMManager) *SetupHandlers {
@@ -30,6 +31,10 @@ func NewSetupHandlers(cfg *config.Config, s *store.Store, authMgr *AuthManager, 
 		authMgr: authMgr,
 		dkimMgr: dkimMgr,
 	}
+}
+
+func (h *SetupHandlers) SetDKIMRegistry(reg *mail.DKIMRegistry) {
+	h.dkimReg = reg
 }
 
 func (h *SetupHandlers) getOrGenerateSetupToken() string {
@@ -217,6 +222,12 @@ func (h *SetupHandlers) InitializeSetup(w http.ResponseWriter, r *http.Request) 
 	if h.dkimMgr != nil {
 		h.dkimMgr.Domain = req.MailDomain
 	}
+	if req.MailDomain != "" && req.MailDomain != "localhost" {
+		_, _ = h.store.EnsurePrimaryDomain(req.MailDomain, h.cfg.DKIMSelector, h.cfg.DKIMPrivateKeyPath)
+		if h.dkimReg != nil && h.dkimMgr != nil {
+			h.dkimReg.SetPrimary(h.dkimMgr)
+		}
+	}
 
 	// Auto-create session token for instant login
 	token := h.authMgr.CreateSession(user)
@@ -254,14 +265,29 @@ type CreateUserRequest struct {
 }
 
 func (h *SetupHandlers) CreateUser(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+
 	var req CreateUserRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return
 	}
 
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 	if !strings.Contains(req.Email, "@") {
-		req.Email = req.Email + "@" + h.cfg.MailDomain
+		req.Email = req.Email + "@" + strings.ToLower(h.cfg.MailDomain)
+	}
+
+	parts := strings.SplitN(req.Email, "@", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		http.Error(w, "Invalid email address", http.StatusBadRequest)
+		return
+	}
+	if !strings.EqualFold(parts[1], h.cfg.MailDomain) && !h.store.IsLocalDomain(parts[1]) {
+		http.Error(w, "Domain "+parts[1]+" is not registered on this server", http.StatusBadRequest)
+		return
 	}
 
 	user, err := h.store.CreateUser(req.Email, req.Password, req.DisplayName)
@@ -271,6 +297,44 @@ func (h *SetupHandlers) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, user)
+}
+
+type UpdateUserRequest struct {
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password,omitempty"`
+}
+
+func (h *SetupHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+
+	userID := r.PathValue("id")
+	var req UpdateUserRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(req.DisplayName) != "" {
+		if err := h.store.UpdateUserDisplayName(userID, req.DisplayName); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if req.Password != "" {
+		if err := h.store.UpdateUserPassword(userID, req.Password); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	updated, err := h.store.GetUserByID(userID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (h *SetupHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
