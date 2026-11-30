@@ -98,8 +98,8 @@ export const ThreadList: React.FC<ThreadListProps> = ({
   return (
     <div className="w-full md:w-80 lg:w-96 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col h-full flex-shrink-0 animate-view-fade">
       {/* Header & Expandable Search */}
-      <div className="h-[68px] min-h-[68px] max-h-[68px] px-4 border-b border-slate-200 dark:border-slate-800 flex items-center flex-shrink-0">
-        <div className="relative flex items-center justify-between w-full h-9 overflow-hidden">
+      <div className="h-[68px] min-h-[68px] max-h-[68px] px-4 border-b border-slate-200 dark:border-slate-800 flex items-center flex-shrink-0 relative z-20">
+        <div className="relative flex items-center justify-between w-full h-9">
           {/* Header Title & Mobile Menu Button */}
           <div
             className={`flex-1 min-w-0 flex items-center gap-2 truncate transition-all duration-300 ease-in-out ${

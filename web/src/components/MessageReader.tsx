@@ -253,7 +253,7 @@ export const MessageReader: React.FC<MessageReaderProps> = ({
       className="flex-1 flex flex-col h-full bg-white dark:bg-slate-900 overflow-hidden relative select-text"
     >
       {/* Thread Title & Actions Topbar - Fixed 68px height to prevent layout shifts */}
-      <div className="h-[68px] min-h-[68px] max-h-[68px] px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-shrink-0 overflow-hidden">
+      <div className="h-[68px] min-h-[68px] max-h-[68px] px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 flex-shrink-0 relative z-20">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {onBack && (
             <button
