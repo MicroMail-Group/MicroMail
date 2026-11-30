@@ -49,6 +49,7 @@ func Open(dataDir string) (*Store, error) {
 	}
 
 	_ = s.RepairThreads()
+	_ = s.RepairMessageFormatting()
 
 	return s, nil
 }

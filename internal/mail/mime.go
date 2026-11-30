@@ -3,18 +3,16 @@ package mail
 import (
 	"bytes"
 	"fmt"
-	stdhtml "html"
 	"io"
-	stdmime "mime"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
+	"micromail/internal/store"
 )
 
 type ParsedEmail struct {
@@ -245,50 +243,9 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 	return parsed, nil
 }
 
-var (
-	reHTMLComment = regexp.MustCompile(`(?is)<!--[\s\S]*?-->`)
-	reHTMLHidden  = regexp.MustCompile(`(?is)<(head|style|script|title|noscript)\b[^>]*>[\s\S]*?</(head|style|script|title|noscript)>`)
-	reHTMLTag     = regexp.MustCompile(`(?s)<[^>]+>`)
-)
-
-func decodeRFC2047(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.Contains(s, "=?") {
-		return s
-	}
-	dec := &stdmime.WordDecoder{
-		CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
-			// Fallback pass-through for unknown/latin1 charsets so decoding doesn't fail
-			return input, nil
-		},
-	}
-	if decoded, err := dec.DecodeHeader(s); err == nil && decoded != "" {
-		return strings.TrimSpace(decoded)
-	}
-	return s
-}
-
-func looksLikeHTML(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "<html") ||
-		strings.Contains(lower, "<body") ||
-		strings.Contains(lower, "<div") ||
-		strings.Contains(lower, "<table") ||
-		strings.Contains(lower, "<style")
-}
-
-func stripHTML(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	s := reHTMLComment.ReplaceAllString(raw, " ")
-	s = reHTMLHidden.ReplaceAllString(s, " ")
-	s = reHTMLTag.ReplaceAllString(s, " ")
-	s = stdhtml.UnescapeString(s)
-	// Replace non-breaking spaces and collapse whitespace
-	s = strings.ReplaceAll(s, "\u00a0", " ")
-	return strings.Join(strings.Fields(s), " ")
-}
+func decodeRFC2047(s string) string { return store.DecodeRFC2047(s) }
+func looksLikeHTML(s string) bool  { return store.LooksLikeHTML(s) }
+func stripHTML(raw string) string  { return store.StripHTML(raw) }
 
 func fallbackParseRaw(raw []byte) (*ParsedEmail, error) {
 	str := string(raw)

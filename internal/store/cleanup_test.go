@@ -112,4 +112,34 @@ func TestBlobCleanupOnDeleteAndSharedReference(t *testing.T) {
 	if _, err := os.Stat(blobDir); !os.IsNotExist(err) {
 		t.Fatalf("expected empty year/month blob directory to be pruned")
 	}
+
+	// 4. Verify RepairMessageFormatting fixes existing RFC 2047 subjects & CSS/HTML snippets
+	badMsg := &Message{
+		UserID:    u1.ID,
+		Folder:    "INBOX",
+		Sender:    "welcome@company.com",
+		Subject:   "=?utf-8?B?V2VsY29tZSwgU2VhbiBMb3BlciE=?=",
+		Snippet:   "body { color: #333; margin: 0; } Hello&nbsp;Sean!",
+		BodyHTML:  "<html><head><style>body { color: #333; margin: 0; }</style></head><body><p>Hello&nbsp;Sean!</p></body></html>",
+		CreatedAt: time.Now().Unix(),
+	}
+	if err := st.CreateMessage(badMsg); err != nil {
+		t.Fatalf("CreateMessage badMsg: %v", err)
+	}
+	if err := st.RepairMessageFormatting(); err != nil {
+		t.Fatalf("RepairMessageFormatting: %v", err)
+	}
+	fixed, err := st.GetMessageByID(badMsg.ID)
+	if err != nil {
+		t.Fatalf("GetMessageByID: %v", err)
+	}
+	if fixed.Subject != "Welcome, Sean Loper!" {
+		t.Fatalf("expected decoded Subject 'Welcome, Sean Loper!', got %q", fixed.Subject)
+	}
+	if fixed.Snippet != "Hello Sean!" {
+		t.Fatalf("expected clean Snippet 'Hello Sean!', got %q", fixed.Snippet)
+	}
+	if fixed.BodyText != "Hello Sean!" {
+		t.Fatalf("expected clean BodyText 'Hello Sean!', got %q", fixed.BodyText)
+	}
 }

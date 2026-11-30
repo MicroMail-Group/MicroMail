@@ -3,9 +3,13 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	stdhtml "html"
+	"io"
 	"io/fs"
+	stdmime "mime"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -297,4 +301,147 @@ func (s *Store) CleanupStorage(purgeOlderThanDays int) (*StorageCleanupResult, e
 	}
 
 	return res, nil
+}
+
+var (
+	reHTMLComment = regexp.MustCompile(`(?is)<!--[\s\S]*?-->`)
+	reHTMLHidden  = regexp.MustCompile(`(?is)<(head|style|script|title|noscript)\b[^>]*>[\s\S]*?</(head|style|script|title|noscript)>`)
+	reHTMLTag     = regexp.MustCompile(`(?s)<[^>]+>`)
+)
+
+// DecodeRFC2047 decodes RFC 2047 encoded-word email headers (e.g. =?utf-8?B?...?=).
+func DecodeRFC2047(s string) string {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "=?") {
+		return s
+	}
+	dec := &stdmime.WordDecoder{
+		CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
+			return input, nil
+		},
+	}
+	if decoded, err := dec.DecodeHeader(s); err == nil && decoded != "" {
+		return strings.TrimSpace(decoded)
+	}
+	return s
+}
+
+// LooksLikeHTML returns true if s appears to contain raw HTML markup.
+func LooksLikeHTML(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "<html") ||
+		strings.Contains(lower, "<body") ||
+		strings.Contains(lower, "<div") ||
+		strings.Contains(lower, "<table") ||
+		strings.Contains(lower, "<style")
+}
+
+// StripHTML removes HTML comments, style/script/head blocks, and tags, then unescapes entities.
+func StripHTML(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	s := reHTMLComment.ReplaceAllString(raw, " ")
+	s = reHTMLHidden.ReplaceAllString(s, " ")
+	s = reHTMLTag.ReplaceAllString(s, " ")
+	s = stdhtml.UnescapeString(s)
+	s = strings.ReplaceAll(s, "\u00a0", " ")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// RepairMessageFormatting decodes any existing RFC 2047 subjects and cleans HTML/CSS
+// snippets and fallback plain-text bodies already stored in SQLite.
+func (s *Store) RepairMessageFormatting() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rows, err := s.db.Query(`
+		SELECT id, COALESCE(subject, ''), COALESCE(snippet, ''), COALESCE(body_text, ''), COALESCE(body_html, '')
+		FROM messages
+		WHERE subject LIKE '%=?%'
+		   OR body_html != ''
+		   OR body_text LIKE '%<%'
+		   OR snippet LIKE '%{%'
+		   OR snippet LIKE '%<%'
+		   OR snippet LIKE '%&%'
+	`)
+	if err != nil {
+		return err
+	}
+
+	type repairItem struct {
+		id       string
+		subject  string
+		snippet  string
+		bodyText string
+		bodyHTML string
+	}
+	var updates []repairItem
+
+	for rows.Next() {
+		var id, subj, snip, bText, bHTML string
+		if rows.Scan(&id, &subj, &snip, &bText, &bHTML) != nil {
+			continue
+		}
+
+		newSubj := DecodeRFC2047(subj)
+		newText := bText
+		newHTML := bHTML
+
+		trimmedText := strings.TrimSpace(bText)
+		if bHTML == "" && LooksLikeHTML(trimmedText) {
+			newHTML = bText
+			newText = StripHTML(bText)
+		} else if trimmedText == "" && bHTML != "" {
+			newText = StripHTML(bHTML)
+		} else if LooksLikeHTML(trimmedText) {
+			newText = StripHTML(trimmedText)
+		}
+
+		plainForSnip := strings.TrimSpace(newText)
+		if plainForSnip == "" && newHTML != "" {
+			plainForSnip = StripHTML(newHTML)
+		}
+		plainForSnip = strings.Join(strings.Fields(plainForSnip), " ")
+		newSnip := plainForSnip
+		if len(newSnip) > 160 {
+			newSnip = newSnip[:157] + "..."
+		}
+
+		if newSubj != subj || newSnip != snip || newText != bText || newHTML != bHTML {
+			updates = append(updates, repairItem{
+				id:       id,
+				subject:  newSubj,
+				snippet:  newSnip,
+				bodyText: newText,
+				bodyHTML: newHTML,
+			})
+		}
+	}
+	rows.Close()
+
+	if len(updates) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	for _, u := range updates {
+		_, _ = tx.Exec(`
+			UPDATE messages
+			SET subject = ?, snippet = ?, body_text = ?, body_html = ?
+			WHERE id = ?
+		`, u.subject, u.snippet, u.bodyText, u.bodyHTML, u.id)
+		_, _ = tx.Exec(`
+			UPDATE messages_fts
+			SET subject = ?, body_text = ?
+			WHERE message_id = ?
+		`, u.subject, u.bodyText, u.id)
+	}
+
+	return tx.Commit()
 }

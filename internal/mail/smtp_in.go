@@ -97,6 +97,9 @@ func (s *SMTPServer) Close() error {
 }
 
 func (b *smtpBackend) NewSession(c *smtp.Conn) (smtp.Session, error) {
+	if !b.server.server.AllowInsecureAuth && c != nil {
+		log.Printf("[SMTP] Incoming connection from %s", c.Hostname())
+	}
 	return &smtpSession{
 		server: b.server,
 		conn:   c,
@@ -263,6 +266,9 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 	}
 
 	s.recipients = append(s.recipients, cleanTo)
+	if !s.isSubmission {
+		log.Printf("[SMTP] Accepted RCPT <%s> from <%s>", cleanTo, s.from)
+	}
 	return nil
 }
 
