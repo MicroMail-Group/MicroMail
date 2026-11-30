@@ -24,8 +24,11 @@ func GenerateTOTPSecret() string {
 // ComputeTOTP computes the 6-digit TOTP code for a given timestamp
 func ComputeTOTP(secretBase32 string, t time.Time) (string, error) {
 	cleanSecret := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(secretBase32), " ", ""))
+	if cleanSecret == "" {
+		return "", fmt.Errorf("empty base32 secret")
+	}
 	key, err := b32Encoding.DecodeString(cleanSecret)
-	if err != nil {
+	if err != nil || len(key) == 0 {
 		return "", fmt.Errorf("invalid base32 secret: %w", err)
 	}
 
@@ -46,7 +49,7 @@ func ComputeTOTP(secretBase32 string, t time.Time) (string, error) {
 
 // ValidateTOTP checks code against secret with a 1-step clock skew allowance (-30s, 0s, +30s)
 func ValidateTOTP(secretBase32, inputCode string) bool {
-	cleanCode := strings.TrimSpace(inputCode)
+	cleanCode := strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(inputCode), " ", ""), "-", "")
 	if len(cleanCode) != 6 {
 		return false
 	}

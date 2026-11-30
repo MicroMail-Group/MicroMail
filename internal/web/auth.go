@@ -380,9 +380,10 @@ func (a *AuthManager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 		// Validate 6-digit code or single-use recovery code
 		cleanCode := strings.TrimSpace(req.Code)
+		normalizedTOTP := strings.ReplaceAll(strings.ReplaceAll(cleanCode, " ", ""), "-", "")
 		isValid := false
 
-		if len(cleanCode) == 6 && ValidateTOTP(user.TOTPSecret, cleanCode) {
+		if len(normalizedTOTP) == 6 && ValidateTOTP(user.TOTPSecret, normalizedTOTP) {
 			isValid = true
 		} else {
 			// Check recovery code
@@ -601,6 +602,11 @@ func (a *AuthManager) Enable2FAHandler(w http.ResponseWriter, r *http.Request) {
 	var req Enable2FARequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(req.Secret) == "" {
+		http.Error(w, "Missing TOTP secret. Please restart 2FA setup.", http.StatusBadRequest)
 		return
 	}
 

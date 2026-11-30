@@ -533,7 +533,7 @@ export const UserSettingsView: React.FC<UserSettingsViewProps> = ({ onBack, onUs
 
   const handleConfirm2FASetup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verifyCode.trim()) return;
+    if (!verifyCode.trim() || !setupData?.secret) return;
     setIsSubmitting2FA(true);
     setSetupError(null);
 
@@ -541,7 +541,11 @@ export const UserSettingsView: React.FC<UserSettingsViewProps> = ({ onBack, onUs
       const res = await fetch('/api/auth/2fa/enable', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: verifyCode.trim() }),
+        body: JSON.stringify({
+          secret: setupData.secret,
+          code: verifyCode.replace(/\s+/g, '').trim(),
+          recovery_codes: setupData.recovery_codes || [],
+        }),
       });
 
       if (!res.ok) {
