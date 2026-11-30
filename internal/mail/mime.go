@@ -3,9 +3,12 @@ package mail
 import (
 	"bytes"
 	"fmt"
+	stdhtml "html"
 	"io"
+	stdmime "mime"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -91,7 +94,11 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 		}
 	}
 
-	parsed.Subject = header.Get("Subject")
+	if subj, err := header.Text("Subject"); err == nil && subj != "" {
+		parsed.Subject = decodeRFC2047(subj)
+	} else {
+		parsed.Subject = decodeRFC2047(header.Get("Subject"))
+	}
 	parsed.MessageIDHeader = header.Get("Message-ID")
 	parsed.InReplyTo = header.Get("In-Reply-To")
 	parsed.References = header.Get("References")
@@ -218,10 +225,13 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 		parsed.BodyHTML = replaceCID(parsed.BodyHTML, cid, blobURL)
 	}
 
-	// Generate snippet from BodyText or BodyHTML
+	// Generate clean plain-text body & snippet from BodyText or BodyHTML
 	text := strings.TrimSpace(parsed.BodyText)
 	if text == "" && parsed.BodyHTML != "" {
 		text = stripHTML(parsed.BodyHTML)
+		parsed.BodyText = text
+	} else if looksLikeHTML(text) {
+		text = stripHTML(text)
 	}
 	text = strings.ReplaceAll(text, "\n", " ")
 	text = strings.ReplaceAll(text, "\r", "")
@@ -235,23 +245,49 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 	return parsed, nil
 }
 
-func stripHTML(html string) string {
-	var inTag bool
-	var b strings.Builder
-	for _, r := range html {
-		if r == '<' {
-			inTag = true
-			continue
-		}
-		if r == '>' {
-			inTag = false
-			continue
-		}
-		if !inTag {
-			b.WriteRune(r)
-		}
+var (
+	reHTMLComment = regexp.MustCompile(`(?is)<!--[\s\S]*?-->`)
+	reHTMLHidden  = regexp.MustCompile(`(?is)<(head|style|script|title|noscript)\b[^>]*>[\s\S]*?</(head|style|script|title|noscript)>`)
+	reHTMLTag     = regexp.MustCompile(`(?s)<[^>]+>`)
+)
+
+func decodeRFC2047(s string) string {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "=?") {
+		return s
 	}
-	return b.String()
+	dec := &stdmime.WordDecoder{
+		CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
+			// Fallback pass-through for unknown/latin1 charsets so decoding doesn't fail
+			return input, nil
+		},
+	}
+	if decoded, err := dec.DecodeHeader(s); err == nil && decoded != "" {
+		return strings.TrimSpace(decoded)
+	}
+	return s
+}
+
+func looksLikeHTML(s string) bool {
+	lower := strings.ToLower(s)
+	return strings.Contains(lower, "<html") ||
+		strings.Contains(lower, "<body") ||
+		strings.Contains(lower, "<div") ||
+		strings.Contains(lower, "<table") ||
+		strings.Contains(lower, "<style")
+}
+
+func stripHTML(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	s := reHTMLComment.ReplaceAllString(raw, " ")
+	s = reHTMLHidden.ReplaceAllString(s, " ")
+	s = reHTMLTag.ReplaceAllString(s, " ")
+	s = stdhtml.UnescapeString(s)
+	// Replace non-breaking spaces and collapse whitespace
+	s = strings.ReplaceAll(s, "\u00a0", " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func fallbackParseRaw(raw []byte) (*ParsedEmail, error) {
@@ -286,7 +322,7 @@ func fallbackParseRaw(raw []byte) (*ParsedEmail, error) {
 			case "to":
 				parsed.To = strings.Split(v, ",")
 			case "subject":
-				parsed.Subject = v
+				parsed.Subject = decodeRFC2047(v)
 			case "message-id":
 				parsed.MessageIDHeader = v
 			case "in-reply-to":
@@ -303,7 +339,13 @@ func fallbackParseRaw(raw []byte) (*ParsedEmail, error) {
 		}
 	}
 
-	snippet := strings.Join(strings.Fields(bodyText), " ")
+	cleanBody := bodyText
+	if looksLikeHTML(bodyText) {
+		parsed.BodyHTML = bodyText
+		cleanBody = stripHTML(bodyText)
+		parsed.BodyText = cleanBody
+	}
+	snippet := strings.Join(strings.Fields(cleanBody), " ")
 	if len(snippet) > 160 {
 		parsed.Snippet = snippet[:157] + "..."
 	} else {

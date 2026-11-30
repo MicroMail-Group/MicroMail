@@ -120,4 +120,32 @@ func TestDKIMAndMIME(t *testing.T) {
 	if got := reg.Get("second.org"); got == nil || got.Domain != "second.org" {
 		t.Errorf("expected reg.Get(second.org) to return second.org manager")
 	}
+
+	// 7. Test RFC 2047 Subject decoding and HTML-only company email snippet/body parsing
+	companyEmail := []byte("From: no-reply@company.com\r\n" +
+		"To: alice@example.com\r\n" +
+		"Subject: =?UTF-8?B?WW91ciBvcmRlciBoYXMgc2hpcHBlZCE=?=\r\n" +
+		"Content-Type: text/html; charset=utf-8\r\n" +
+		"\r\n" +
+		"<html><head><title>Order Shipped</title><style>body { color: #333; margin: 0; }</style></head>" +
+		"<body><!--[if mso]><table><tr><td><![endif]-->" +
+		"<div>Hello&nbsp;Alice,</div><p>Your&amp;order #12345 is on the way!</p>" +
+		"<!--[if mso]></td></tr></table><![endif]--></body></html>\r\n")
+
+	parsedCo, err := ParseMIME(companyEmail, tempDir)
+	if err != nil {
+		t.Fatalf("ParseMIME company email failed: %v", err)
+	}
+	if parsedCo.Subject != "Your order has shipped!" {
+		t.Errorf("expected decoded Subject 'Your order has shipped!', got %q", parsedCo.Subject)
+	}
+	if strings.Contains(parsedCo.Snippet, "margin") || strings.Contains(parsedCo.Snippet, "Order Shipped") || strings.Contains(parsedCo.Snippet, "&nbsp;") {
+		t.Errorf("expected clean text snippet without CSS/title/entities, got %q", parsedCo.Snippet)
+	}
+	if !strings.Contains(parsedCo.Snippet, "Hello Alice, Your&order #12345 is on the way!") {
+		t.Errorf("unexpected snippet: %q", parsedCo.Snippet)
+	}
+	if parsedCo.BodyText == "" || strings.Contains(parsedCo.BodyText, "<style>") {
+		t.Errorf("expected clean fallback BodyText, got %q", parsedCo.BodyText)
+	}
 }
