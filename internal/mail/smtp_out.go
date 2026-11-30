@@ -154,14 +154,28 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 	}
 	_ = q.store.CreateMessage(sentMsg)
 
-	// Group recipients by domain
+	// Expand any local forwarders in recipients (deduplicated)
+	expandedRecipients := q.expandLocalForwarders(recipients)
+
+	// Group expanded recipients by domain
 	domainMap := make(map[string][]string)
-	for _, rcpt := range recipients {
+	for _, rcpt := range expandedRecipients {
 		parts := strings.Split(rcpt, "@")
 		if len(parts) == 2 {
 			domain := strings.ToLower(parts[1])
 			domainMap[domain] = append(domainMap[domain], rcpt)
 		}
+	}
+
+	var localAtts []store.AttachmentMeta
+	for _, a := range parsed.Attachments {
+		localAtts = append(localAtts, store.AttachmentMeta{
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+			Size:        a.Size,
+			Path:        a.Path,
+			ContentID:   a.ContentID,
+		})
 	}
 
 	// Deliver to each domain
@@ -184,6 +198,7 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 						BodyText:        parsed.BodyText,
 						BodyHTML:        parsed.BodyHTML,
 						RawBlobPath:     blobPath,
+						Attachments:     localAtts,
 						IsRead:          false,
 						CreatedAt:       time.Now().Unix(),
 					}
@@ -204,6 +219,39 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 	}
 
 	return nil
+}
+
+func (q *OutboundQueue) expandLocalForwarders(recipients []string) []string {
+	if q.store == nil {
+		return recipients
+	}
+	seen := make(map[string]bool)
+	var out []string
+	add := func(addr string) {
+		clean := strings.ToLower(strings.TrimSpace(strings.Trim(addr, "<>")))
+		if clean == "" || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+
+	for _, rcpt := range recipients {
+		dom := extractDomain(rcpt)
+		if q.isLocalDomain(dom) {
+			if fwd, err := q.store.GetForwarderBySource(rcpt); err == nil && fwd != nil && fwd.Enabled {
+				for _, dest := range fwd.Destinations {
+					add(dest)
+				}
+				if fwd.KeepCopy {
+					add(rcpt)
+				}
+				continue
+			}
+		}
+		add(rcpt)
+	}
+	return out
 }
 
 // ForwardRaw relays an inbound message to external forwarder destinations.

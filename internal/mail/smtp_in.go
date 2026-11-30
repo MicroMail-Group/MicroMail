@@ -428,7 +428,13 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 		}
 	}
 
-	alreadyForwarded := parsed.Headers["X-MicroMail-Forwarded-For"] != ""
+	alreadyForwarded := false
+	for k, v := range parsed.Headers {
+		if strings.EqualFold(k, "X-MicroMail-Forwarded-For") && strings.TrimSpace(v) != "" {
+			alreadyForwarded = true
+			break
+		}
+	}
 
 	for _, rcpt := range recipients {
 		fwd, fwdErr := s.store.GetForwarderBySource(rcpt)
