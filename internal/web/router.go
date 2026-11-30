@@ -131,6 +131,7 @@ func (s *Server) setupRoutes() http.Handler {
 	mux.HandleFunc("GET /api/messages/search", s.authMgr.RequireAuth(s.mailHdls.Search))
 	mux.HandleFunc("GET /api/blobs/", s.mailHdls.DownloadBlob)
 	mux.HandleFunc("GET /api/proxy/image", s.mailHdls.ProxyImage)
+	mux.HandleFunc("POST /api/ai/generate", s.authMgr.RequireAuth(s.GenerateAIHandler))
 	mux.HandleFunc("GET /api/system/dkim", s.mailHdls.GetDKIMInfo)
 	mux.HandleFunc("GET /api/system/diagnostics", s.authMgr.RequireAuth(s.diagHdls.RunDiagnostics))
 	mux.HandleFunc("POST /api/system/test-email", s.authMgr.RequireAuth(s.diagHdls.SendTestEmail))
