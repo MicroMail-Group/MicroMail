@@ -242,6 +242,7 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 
 	// 1. Verify destination domain is hosted locally
 	if !s.server.isLocalDomain(domain) {
+		log.Printf("[SMTP] Rejected RCPT <%s>: domain <%s> not hosted locally", cleanTo, domain)
 		return &smtp.SMTPError{
 			Code:         554,
 			EnhancedCode: smtp.EnhancedCode{5, 7, 1},
@@ -253,6 +254,7 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 	_, userErr := s.server.resolveLocalUser(cleanTo)
 	fwd, fwdErr := s.server.store.GetForwarderBySource(cleanTo)
 	if userErr != nil && (fwdErr != nil || fwd == nil) {
+		log.Printf("[SMTP] Rejected RCPT <%s>: no local mailbox or active forwarder", cleanTo)
 		return &smtp.SMTPError{
 			Code:         550,
 			EnhancedCode: smtp.EnhancedCode{5, 1, 1},
@@ -445,6 +447,7 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 				if s.isLocalDomain(destDom) {
 					if destUser, uErr := s.resolveLocalUser(dest); uErr == nil && destUser != nil {
 						deliverToLocalUser(destUser)
+						log.Printf("[Forwarder] Delivered <%s> -> local <%s> (folder=%s)", rcpt, destUser.Email, targetFolder)
 					} else {
 						log.Printf("[Forwarder] Local destination <%s> for <%s> not found", dest, rcpt)
 					}
