@@ -346,6 +346,7 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 	}
 
 	var hookAtts []addons.AttachmentData
+	var attHashes []string
 	for _, a := range parsed.Attachments {
 		hookAtts = append(hookAtts, addons.AttachmentData{
 			Filename:    a.Filename,
@@ -353,6 +354,17 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 			Size:        a.Size,
 			Path:        a.Path,
 		})
+		if a.SHA256 != "" {
+			attHashes = append(attHashes, a.SHA256)
+		}
+	}
+	if len(attHashes) > 0 {
+		parsed.Headers["X-MicroMail-Attachment-SHA256"] = strings.Join(attHashes, ",")
+		if s.threatIntel != nil {
+			if malwareHits := s.threatIntel.CheckAttachmentHashes(attHashes); len(malwareHits) > 0 {
+				parsed.Headers["X-MicroMail-Malware-Hashes"] = strings.Join(malwareHits, "; ")
+			}
+		}
 	}
 
 	// Build hook input

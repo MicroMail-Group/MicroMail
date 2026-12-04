@@ -2,6 +2,8 @@ package mail
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -39,6 +41,7 @@ type AttachmentMeta struct {
 	Size        int64  `json:"size"`
 	Path        string `json:"path"`
 	ContentID   string `json:"content_id,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
 }
 
 func SaveRawEmailBlob(dataDir string, raw []byte) (string, error) {
@@ -241,6 +244,7 @@ func ParseMIMEWithKeyring(raw []byte, dataDir string, kr *pqc.Keyring) (*ParsedE
 					}
 				}
 				if err := os.WriteFile(absAttPath, dataToWrite, 0644); err == nil {
+					sum := sha256.Sum256(attBytes)
 					relPath := filepath.ToSlash(filepath.Join(relDir, attFile))
 					parsed.Attachments = append(parsed.Attachments, AttachmentMeta{
 						Filename:    filename,
@@ -248,6 +252,7 @@ func ParseMIMEWithKeyring(raw []byte, dataDir string, kr *pqc.Keyring) (*ParsedE
 						Size:        int64(len(attBytes)),
 						Path:        relPath,
 						ContentID:   contentID,
+						SHA256:      hex.EncodeToString(sum[:]),
 					})
 					if contentID != "" {
 						blobURL := "/api/blobs/" + relPath

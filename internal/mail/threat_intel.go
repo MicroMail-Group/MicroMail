@@ -18,14 +18,16 @@ import (
 )
 
 type ThreatFeedSource struct {
-	Name string
-	URL  string
+	Name   string
+	URL    string
+	IsHash bool
 }
 
 var DefaultThreatFeeds = []ThreatFeedSource{
 	{Name: "openphish", URL: "https://openphish.com/feed.txt"},
 	{Name: "urlhaus", URL: "https://urlhaus.abuse.ch/downloads/text_online/"},
 	{Name: "phishing-db", URL: "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-links-ACTIVE.txt"},
+	{Name: "malwarebazaar", URL: "https://bazaar.abuse.ch/export/txt/sha256/recent/", IsHash: true},
 }
 
 // BenignSharedHosts are major multi-tenant/cloud platforms where only full-URL
@@ -64,19 +66,21 @@ var htmlAnchorRegex = regexp.MustCompile(`(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']+
 var htmlTagStripRegex = regexp.MustCompile(`(?s)<[^>]*>`)
 
 type ThreatIntelCache struct {
-	mu          sync.RWMutex
-	urls        map[string]string
-	hosts       map[string]string
-	lastUpdated time.Time
-	cachePath   string
-	feeds       []ThreatFeedSource
-	httpClient  *http.Client
+	mu            sync.RWMutex
+	urls          map[string]string
+	hosts         map[string]string
+	malwareHashes map[string]string
+	lastUpdated   time.Time
+	cachePath     string
+	feeds         []ThreatFeedSource
+	httpClient    *http.Client
 }
 
 type threatIntelDiskSnapshot struct {
-	UpdatedAt int64             `json:"updated_at"`
-	URLs      map[string]string `json:"urls"`
-	Hosts     map[string]string `json:"hosts"`
+	UpdatedAt     int64             `json:"updated_at"`
+	URLs          map[string]string `json:"urls"`
+	Hosts         map[string]string `json:"hosts"`
+	MalwareHashes map[string]string `json:"malware_hashes,omitempty"`
 }
 
 func NewThreatIntelCache(dataDir string, feeds ...ThreatFeedSource) *ThreatIntelCache {
@@ -88,11 +92,12 @@ func NewThreatIntelCache(dataDir string, feeds ...ThreatFeedSource) *ThreatIntel
 		cachePath = filepath.Join(dataDir, "threat-intel-cache.json")
 	}
 	tic := &ThreatIntelCache{
-		urls:       make(map[string]string),
-		hosts:      make(map[string]string),
-		cachePath:  cachePath,
-		feeds:      feeds,
-		httpClient: &http.Client{Timeout: 20 * time.Second},
+		urls:          make(map[string]string),
+		hosts:         make(map[string]string),
+		malwareHashes: make(map[string]string),
+		cachePath:     cachePath,
+		feeds:         feeds,
+		httpClient:    &http.Client{Timeout: 20 * time.Second},
 	}
 	tic.loadFromDisk()
 	return tic
@@ -123,7 +128,7 @@ func (c *ThreatIntelCache) StartSync(ctx context.Context, interval time.Duration
 func (c *ThreatIntelCache) NeedsRefresh(maxAge time.Duration) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if len(c.urls) == 0 && len(c.hosts) == 0 {
+	if len(c.urls) == 0 && len(c.hosts) == 0 && len(c.malwareHashes) == 0 {
 		return true
 	}
 	return time.Since(c.lastUpdated) > maxAge
@@ -132,13 +137,14 @@ func (c *ThreatIntelCache) NeedsRefresh(maxAge time.Duration) bool {
 func (c *ThreatIntelCache) Refresh(ctx context.Context) {
 	newURLs := make(map[string]string)
 	newHosts := make(map[string]string)
+	newHashes := make(map[string]string)
 	successFeeds := 0
 
 	for _, feed := range c.feeds {
 		if ctx.Err() != nil {
 			break
 		}
-		count, err := c.fetchFeed(ctx, feed, newURLs, newHosts)
+		count, err := c.fetchFeed(ctx, feed, newURLs, newHosts, newHashes)
 		if err != nil {
 			log.Printf("[ThreatIntel] Feed %s sync failed: %v", feed.Name, err)
 			continue
@@ -154,13 +160,14 @@ func (c *ThreatIntelCache) Refresh(ctx context.Context) {
 	c.mu.Lock()
 	c.urls = newURLs
 	c.hosts = newHosts
+	c.malwareHashes = newHashes
 	c.lastUpdated = time.Now()
 	c.mu.Unlock()
 
 	c.saveToDisk()
 }
 
-func (c *ThreatIntelCache) fetchFeed(ctx context.Context, feed ThreatFeedSource, urlsOut, hostsOut map[string]string) (int, error) {
+func (c *ThreatIntelCache) fetchFeed(ctx context.Context, feed ThreatFeedSource, urlsOut, hostsOut, hashesOut map[string]string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feed.URL, nil)
 	if err != nil {
 		return 0, err
@@ -186,6 +193,16 @@ func (c *ThreatIntelCache) fetchFeed(ctx context.Context, feed ThreatFeedSource,
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if feed.IsHash {
+			h := strings.ToLower(line)
+			if len(h) == 64 && isHexString(h) {
+				if _, exists := hashesOut[h]; !exists {
+					hashesOut[h] = feed.Name
+				}
+				count++
+			}
 			continue
 		}
 		normURL, host := normalizeThreatURL(line)
@@ -336,6 +353,9 @@ func (c *ThreatIntelCache) loadFromDisk() {
 	if snap.Hosts != nil {
 		c.hosts = snap.Hosts
 	}
+	if snap.MalwareHashes != nil {
+		c.malwareHashes = snap.MalwareHashes
+	}
 	if snap.UpdatedAt > 0 {
 		c.lastUpdated = time.Unix(snap.UpdatedAt, 0)
 	}
@@ -347,9 +367,10 @@ func (c *ThreatIntelCache) saveToDisk() {
 	}
 	c.mu.RLock()
 	snap := threatIntelDiskSnapshot{
-		UpdatedAt: c.lastUpdated.Unix(),
-		URLs:      c.urls,
-		Hosts:     c.hosts,
+		UpdatedAt:     c.lastUpdated.Unix(),
+		URLs:          c.urls,
+		Hosts:         c.hosts,
+		MalwareHashes: c.malwareHashes,
 	}
 	c.mu.RUnlock()
 
@@ -358,4 +379,34 @@ func (c *ThreatIntelCache) saveToDisk() {
 		return
 	}
 	_ = os.WriteFile(c.cachePath, data, 0600)
+}
+
+func (c *ThreatIntelCache) CheckAttachmentHashes(hashes []string) []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	if len(c.malwareHashes) == 0 {
+		return nil
+	}
+	var hits []string
+	for _, h := range hashes {
+		norm := strings.ToLower(strings.TrimSpace(h))
+		if norm == "" {
+			continue
+		}
+		if src, ok := c.malwareHashes[norm]; ok {
+			hits = append(hits, fmt.Sprintf("%s:sha256=%s", src, norm))
+		}
+	}
+	return hits
+}
+
+func isHexString(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }

@@ -15,6 +15,8 @@ func TestThreatIntelCache_SyncAndCheckEmail(t *testing.T) {
 			_, _ = w.Write([]byte("# comment\nhttps://evil-login.example.com/auth\nhttps://github.com/evil-user/phish-repo\n"))
 		case "/urlhaus":
 			_, _ = w.Write([]byte("# urlhaus\nhttp://malware-drop.bad/payload.exe\n"))
+		case "/malwarebazaar":
+			_, _ = w.Write([]byte("# sha256\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -25,6 +27,7 @@ func TestThreatIntelCache_SyncAndCheckEmail(t *testing.T) {
 	cache := NewThreatIntelCache(dir,
 		ThreatFeedSource{Name: "openphish", URL: srv.URL + "/openphish"},
 		ThreatFeedSource{Name: "urlhaus", URL: srv.URL + "/urlhaus"},
+		ThreatFeedSource{Name: "malwarebazaar", URL: srv.URL + "/malwarebazaar", IsHash: true},
 	)
 
 	cache.Refresh(context.Background())
@@ -52,6 +55,11 @@ func TestThreatIntelCache_SyncAndCheckEmail(t *testing.T) {
 	reloadedHits := reloaded.CheckEmail("Download http://malware-drop.bad/payload.exe", "", "noreply@test.com", nil)
 	if len(reloadedHits) != 1 || !strings.Contains(reloadedHits[0], "urlhaus:url=") {
 		t.Fatalf("expected disk-cached urlhaus hit, got %v", reloadedHits)
+	}
+
+	hashHits := reloaded.CheckAttachmentHashes([]string{"E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"})
+	if len(hashHits) != 1 || !strings.Contains(hashHits[0], "malwarebazaar:sha256=") {
+		t.Fatalf("expected malwarebazaar hash hit, got %v", hashHits)
 	}
 }
 
