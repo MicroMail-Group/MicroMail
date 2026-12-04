@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -29,9 +30,10 @@ type AIGenerateRequest struct {
 }
 
 type AIGenerateResponse struct {
-	Text     string `json:"text"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Text           string   `json:"text"`
+	Provider       string   `json:"provider"`
+	Model          string   `json:"model"`
+	TriedProviders []string `json:"tried_providers,omitempty"`
 }
 
 type aiProviderSpec struct {
@@ -85,7 +87,32 @@ func (s *Server) GenerateAIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	primary := normalizeAIProvider(req.Provider)
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+
+	resp, err := generateWithFallback(ctx, req.Provider, req.Model, messages, req.MaxTokens, callFreeAIProvider)
+	if err == nil {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+
+	errMsg := "All free AI providers unavailable"
+	if err != nil {
+		errMsg = err.Error()
+	}
+	http.Error(w, errMsg, http.StatusBadGateway)
+}
+
+const aiProviderAttemptTimeout = 8 * time.Second
+
+func generateWithFallback(
+	ctx context.Context,
+	requestedProvider, requestedModel string,
+	messages []AIChatMessage,
+	maxTokens int,
+	caller func(context.Context, string, string, []AIChatMessage, int) (string, error),
+) (AIGenerateResponse, error) {
+	primary := normalizeAIProvider(requestedProvider)
 	order := []string{primary}
 	for _, p := range []string{"powerbrain", "aitopia", "opencode", "fx"} {
 		if p != primary {
@@ -93,34 +120,46 @@ func (s *Server) GenerateAIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
-
+	var tried []string
 	var lastErr error
 	for i, prov := range order {
-		spec := freeAIProviders[prov]
-		model := spec.defaultModel
-		if i == 0 && strings.TrimSpace(req.Model) != "" {
-			model = strings.TrimSpace(req.Model)
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
 		}
 
-		text, err := callFreeAIProvider(ctx, prov, model, messages, req.MaxTokens)
-		if err == nil && strings.TrimSpace(text) != "" {
-			writeJSON(w, http.StatusOK, AIGenerateResponse{
-				Text:     strings.TrimSpace(text),
-				Provider: prov,
-				Model:    model,
-			})
-			return
+		spec := freeAIProviders[prov]
+		model := spec.defaultModel
+		if i == 0 && strings.TrimSpace(requestedModel) != "" {
+			model = strings.TrimSpace(requestedModel)
 		}
+
+		tried = append(tried, prov)
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, aiProviderAttemptTimeout)
+		text, err := caller(attemptCtx, prov, model, messages, maxTokens)
+		attemptCancel()
+
+		trimmed := strings.TrimSpace(text)
+		if err == nil && trimmed == "" {
+			err = fmt.Errorf("empty response from %s", prov)
+		}
+		if err == nil {
+			return AIGenerateResponse{
+				Text:           trimmed,
+				Provider:       prov,
+				Model:          model,
+				TriedProviders: tried,
+			}, nil
+		}
+
+		log.Printf("[AI] Provider %s failed (%v), trying next provider...", prov, err)
 		lastErr = err
 	}
 
-	errMsg := "All free AI providers unavailable"
-	if lastErr != nil {
-		errMsg = lastErr.Error()
+	if lastErr == nil {
+		lastErr = fmt.Errorf("all free AI providers unavailable")
 	}
-	http.Error(w, errMsg, http.StatusBadGateway)
+	return AIGenerateResponse{TriedProviders: tried}, lastErr
 }
 
 func callFreeAIProvider(ctx context.Context, provider, model string, messages []AIChatMessage, maxTokens int) (string, error) {
