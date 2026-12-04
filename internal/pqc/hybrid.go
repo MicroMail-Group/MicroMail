@@ -143,7 +143,7 @@ func (k *Keyring) Encrypt(plaintext []byte) ([]byte, error) {
 		return plaintext, nil
 	}
 
-	// 1. Classical X25519 ephemeral ECDH
+	// Classical X25519 ephemeral ECDH
 	ephX, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -153,10 +153,10 @@ func (k *Keyring) Encrypt(plaintext []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	// 2. Post-quantum ML-KEM-768 encapsulation
+	// Post-quantum ML-KEM-768 encapsulation
 	ssMLKEM, kemCT := k.mlkemPub.Encapsulate()
 
-	// 3. Combine both shared secrets with HKDF-SHA256
+	// Combine both shared secrets with HKDF-SHA256
 	key, err := deriveHybridKey(ssX25519, ssMLKEM, ephX.PublicKey().Bytes(), kemCT)
 	if err != nil {
 		return nil, err

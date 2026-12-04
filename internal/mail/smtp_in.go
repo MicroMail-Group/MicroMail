@@ -166,13 +166,13 @@ func (s *SMTPServer) resolveLocalUser(rcpt string) (*store.User, error) {
 	parts := strings.Split(clean, "@")
 	localPart := strings.ToLower(strings.TrimSpace(parts[0]))
 
-	// 1. Direct match with exact email
+	// Direct match with exact email
 	user, err := s.store.GetUserByEmail(clean)
 	if err == nil && user != nil {
 		return user, nil
 	}
 
-	// 2. Direct match with canonical domain appended if unqualified
+	// Direct match with canonical domain appended if unqualified
 	if len(parts) == 1 && s.cfg.MailDomain != "" {
 		user, err = s.store.GetUserByEmail(localPart + "@" + strings.ToLower(s.cfg.MailDomain))
 		if err == nil && user != nil {
@@ -180,7 +180,7 @@ func (s *SMTPServer) resolveLocalUser(rcpt string) (*store.User, error) {
 		}
 	}
 
-	// 3. System role addresses: postmaster, dmarc, tls-rpt, abuse, hostmaster
+	// System role addresses: postmaster, dmarc, tls-rpt, abuse, hostmaster
 	// RFC 5321 Section 4.5.1: postmaster MUST be accepted.
 	// System role addresses are strictly isolated to the dedicated postmaster mailbox.
 	// They must NEVER be delivered to regular user inboxes or AdminEmail.
@@ -245,7 +245,7 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 		domain = parts[1]
 	}
 
-	// 1. Verify destination domain is hosted locally
+	// Verify destination domain is hosted locally
 	if !s.server.isLocalDomain(domain) {
 		log.Printf("[SMTP] Rejected RCPT <%s>: domain <%s> not hosted locally", cleanTo, domain)
 		return &smtp.SMTPError{
@@ -255,7 +255,7 @@ func (s *smtpSession) Rcpt(to string, opts *smtp.RcptOptions) error {
 		}
 	}
 
-	// 2. Verify mailbox or forwarder exists locally (or is valid system role address)
+	// Verify mailbox or forwarder exists locally (or is valid system role address)
 	_, userErr := s.server.resolveLocalUser(cleanTo)
 	fwd, fwdErr := s.server.store.GetForwarderBySource(cleanTo)
 	if userErr != nil && (fwdErr != nil || fwd == nil) {

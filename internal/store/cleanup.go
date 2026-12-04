@@ -463,7 +463,7 @@ func (s *Store) EncryptExistingUserData() error {
 	}
 	defer tx.Rollback()
 
-	// 1. Encrypt user TOTP secrets & recovery codes
+	// Encrypt user TOTP secrets & recovery codes
 	uRows, err := tx.Query(`SELECT id, COALESCE(totp_secret, ''), COALESCE(totp_recovery_codes, '') FROM users`)
 	if err == nil {
 		type uUpd struct{ id, sec, rec string }
@@ -484,7 +484,7 @@ func (s *Store) EncryptExistingUserData() error {
 		}
 	}
 
-	// 2. Encrypt message subjects, snippets, and bodies
+	// Encrypt message subjects, snippets, and bodies
 	mRows, err := tx.Query(`
 		SELECT id, COALESCE(subject, ''), COALESCE(snippet, ''), COALESCE(body_text, ''), COALESCE(body_html, '')
 		FROM messages
@@ -515,7 +515,7 @@ func (s *Store) EncryptExistingUserData() error {
 		}
 	}
 
-	// 3. Encrypt email templates
+	// Encrypt email templates
 	tRows, err := tx.Query(`SELECT id, COALESCE(subject, ''), COALESCE(body, '') FROM email_templates`)
 	if err == nil {
 		type tUpd struct{ id, subj, body string }

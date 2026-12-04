@@ -1144,7 +1144,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// 1. Determine canonical domain
+	// Determine canonical domain
 	canonicalDomain := strings.ToLower(strings.TrimSpace(domain))
 	if (canonicalDomain == "" || canonicalDomain == "localhost") && adminEmail != "" {
 		parts := strings.Split(strings.ToLower(adminEmail), "@")
@@ -1179,7 +1179,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 		}
 	}
 
-	// 2. Automatic cleanup: If a canonical postmaster exists, migrate messages and delete postmaster@localhost
+	// Automatic cleanup: If a canonical postmaster exists, migrate messages and delete postmaster@localhost
 	legacyPM, _ := s.getUserByEmailLocked("postmaster@localhost")
 	if legacyPM != nil {
 		if pmUser != nil && legacyPM.ID != pmUser.ID {
@@ -1194,7 +1194,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 	}
 
 	if pmUser != nil {
-		// 1. Move all postmaster/dmarc/tls-rpt/abuse messages out of non-postmaster user accounts into pmUser
+		// Move all postmaster/dmarc/tls-rpt/abuse messages out of non-postmaster user accounts into pmUser
 		_, _ = s.db.Exec(`
 			UPDATE messages
 			SET user_id = ?
@@ -1211,7 +1211,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 			)
 		`, pmUser.ID, pmUser.ID)
 
-		// 2. Move scanner probe status notifications (e.g. troycable, localip) to pmUser Spam folder
+		// Move scanner probe status notifications (e.g. troycable, localip) to pmUser Spam folder
 		_, _ = s.db.Exec(`
 			UPDATE messages
 			SET user_id = ?, folder = 'Spam'
@@ -1224,7 +1224,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 			)
 		`, pmUser.ID)
 
-		// 3. Resegment messages in admin mailbox that do not belong to admin
+		// Resegment messages in admin mailbox that do not belong to admin
 		if adminEmail != "" {
 			adminUser, err := s.getUserByEmailLocked(adminEmail)
 			if err == nil && adminUser != nil && adminUser.ID != pmUser.ID {
@@ -1315,7 +1315,7 @@ func CleanSubject(subj string) string {
 }
 
 func (s *Store) resolveThreadIDLocked(msg *Message) string {
-	// 1. Try InReplyTo matching
+	// Try InReplyTo matching
 	if inReplyTo := strings.TrimSpace(msg.InReplyTo); inReplyTo != "" {
 		cleaned := strings.Trim(inReplyTo, "<>")
 		withBrackets := fmt.Sprintf("<%s>", cleaned)
@@ -1342,7 +1342,7 @@ func (s *Store) resolveThreadIDLocked(msg *Message) string {
 		}
 	}
 
-	// 2. Try normalized subject matching with participant overlap
+	// Try normalized subject matching with participant overlap
 	cleanSubj := CleanSubject(msg.Subject)
 	if len(cleanSubj) >= 3 {
 		// Look for recent messages for this user within 60 days
@@ -1416,7 +1416,7 @@ func (s *Store) RepairThreads() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// 1. Link messages via InReplyTo
+	// Link messages via InReplyTo
 	rows, err := s.db.Query(`
 		SELECT m2.id, m1.thread_id 
 		FROM messages m2 
@@ -1442,7 +1442,7 @@ func (s *Store) RepairThreads() error {
 		}
 	}
 
-	// 2. Link messages via normalized subject and participants for each user
+	// Link messages via normalized subject and participants for each user
 	userRows, err := s.db.Query(`SELECT DISTINCT user_id FROM messages`)
 	if err == nil {
 		var userIDs []string

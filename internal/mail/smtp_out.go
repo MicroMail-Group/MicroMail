@@ -427,7 +427,7 @@ func (q *OutboundQueue) ComposeAndSend(user *store.User, to []string, cc []strin
 		mixedBoundary := fmt.Sprintf("mixed_%d", time.Now().UnixNano())
 		b.WriteString(fmt.Sprintf("Content-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", mixedBoundary))
 
-		// 1. Body part
+		// Body part
 		b.WriteString(fmt.Sprintf("--%s\r\n", mixedBoundary))
 		if bodyHTML != "" {
 			altBoundary := fmt.Sprintf("alt_%d", time.Now().UnixNano())
@@ -445,7 +445,7 @@ func (q *OutboundQueue) ComposeAndSend(user *store.User, to []string, cc []strin
 			b.WriteString("\r\n")
 		}
 
-		// 2. Attachment parts
+		// Attachment parts
 		now := time.Now()
 		relDir := filepath.Join(fmt.Sprintf("%04d", now.Year()), fmt.Sprintf("%02d", int(now.Month())))
 		absDir := filepath.Join(q.cfg.DataDir, "blobs", relDir)

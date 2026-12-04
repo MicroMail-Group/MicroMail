@@ -344,7 +344,7 @@ type LoginRequest struct {
 }
 
 func (a *AuthManager) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	// 1. Brute-force rate limiting by Client IP
+	// Brute-force rate limiting by Client IP
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if ip == "" {
 		ip = r.RemoteAddr
@@ -367,7 +367,7 @@ func (a *AuthManager) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. Check Two-Factor Authentication (2FA)
+	// Check Two-Factor Authentication (2FA)
 	if user.TOTPEnabled {
 		if req.Code == "" {
 			// Notify client that 2FA code is required

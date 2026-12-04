@@ -146,7 +146,7 @@ export const FirstTimeSetupWizard: React.FC<FirstTimeSetupWizardProps> = ({
     e.preventDefault();
     setError(null);
 
-    // 1. Enforce setup token verification to prevent hijacking
+    // Enforce setup token verification to prevent hijacking
     if (!isTokenVerified) {
       const valid = await verifyToken();
       if (!valid) return;

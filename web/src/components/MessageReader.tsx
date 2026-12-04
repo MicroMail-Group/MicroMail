@@ -84,13 +84,13 @@ function cleanMessageHtml(rawHtml: string): CleanedContent {
     // Process all images to ensure reliable loading and bypass referer/mixed-content blocks
     const imgs = doc.querySelectorAll('img');
     imgs.forEach((img) => {
-      // 1. Prevent hotlink protection and third-party referer blocks
+      // Prevent hotlink protection and third-party referer blocks
       img.setAttribute('referrerpolicy', 'no-referrer');
 
-      // 2. Default to lazy loading
+      // Default to lazy loading
       img.setAttribute('loading', 'lazy');
 
-      // 3. Fallback: if direct load fails (adblockers, CORS, or hotlink 403), retry through MicroMail image proxy
+      // Fallback: if direct load fails (adblockers, CORS, or hotlink 403), retry through MicroMail image proxy
       const src = img.getAttribute('src') || '';
       if (src && !src.startsWith('data:') && !src.startsWith('/api/')) {
         img.setAttribute('data-original-src', src);

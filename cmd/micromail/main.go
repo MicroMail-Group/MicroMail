@@ -22,14 +22,14 @@ func main() {
 	log.Println(" MicroMail: Single-Container Mail & WASM Addon Hub")
 	log.Println("==================================================")
 
-	// 1. Load configuration
+	// Load configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		log.Fatalf("[Config] Failed to load configuration: %v", err)
 	}
 	log.Printf("[Config] Domain: %s, Hostname: %s, DataDir: %s", cfg.MailDomain, cfg.MailHostname, cfg.DataDir)
 
-	// 2. Open SQLite store
+	// Open SQLite store
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		log.Fatalf("[Store] Failed to open SQLite store: %v", err)
@@ -37,7 +37,7 @@ func main() {
 	defer st.Close()
 	log.Println("[Store] SQLite database initialized in WAL mode")
 
-	// 3. Ensure admin user (only if setup was already completed or custom non-localhost admin configured)
+	// Ensure admin user (only if setup was already completed or custom non-localhost admin configured)
 	if cfg.IsSetupCompleted || (cfg.AdminEmail != "" && cfg.AdminEmail != "admin@localhost") {
 		adminUser, err := st.EnsureUser(cfg.AdminEmail, cfg.AdminPassword, "Administrator")
 		if err != nil {
@@ -51,7 +51,7 @@ func main() {
 		log.Println("[Store] First-time setup pending; waiting for administrator account configuration in wizard")
 	}
 
-	// 3b. Ensure dedicated postmaster account exists when MailDomain is configured
+	// Ensure dedicated postmaster account exists when MailDomain is configured
 	if cfg.MailDomain != "" && cfg.MailDomain != "localhost" {
 		postmasterEmail := "postmaster@" + cfg.MailDomain
 		if cfg.AdminEmail != postmasterEmail {
@@ -64,14 +64,14 @@ func main() {
 		}
 	}
 
-	// 3c. Enforce strict mailbox segmentation and purge/isolate misrouted postmaster or scanner emails
+	// Enforce strict mailbox segmentation and purge/isolate misrouted postmaster or scanner emails
 	if err := st.ResegmentUserMailboxes(cfg.MailDomain, cfg.AdminEmail); err != nil {
 		log.Printf("[Store] Mailbox resegmentation notice: %v", err)
 	} else {
 		log.Println("[Store] Mailbox isolation and user segmentation verified")
 	}
 
-	// 4. DKIM initialization & multi-domain registry
+	// DKIM initialization & multi-domain registry
 	dkimMgr, err := mail.LoadOrGenerateDKIM(cfg.DKIMPrivateKeyPath, cfg.DKIMSelector, cfg.MailDomain)
 	if err != nil {
 		log.Printf("[DKIM] Warning: Could not initialize DKIM: %v", err)
@@ -90,10 +90,10 @@ func main() {
 		}
 	}
 
-	// 5. SSE Broadcaster
+	// SSE Broadcaster
 	broadcaster := web.NewSSEBroadcaster()
 
-	// 6. WASM Sandbox Runner
+	// WASM Sandbox Runner
 	ctx := context.Background()
 	wasmRunner, err := addons.NewWASMRunner(ctx, cfg.DataDir, st)
 	if err != nil {
@@ -102,10 +102,10 @@ func main() {
 	defer wasmRunner.Close(ctx)
 	log.Println("[WASM] Wazero WebAssembly sandbox runtime initialized")
 
-	// 7. Addon Manager
+	// Addon Manager
 	addonMgr := addons.NewManager(cfg.DataDir, cfg.AddonRegistryURL, st, wasmRunner)
 
-	// 7b. Hybrid Post-Quantum + Classical Keyring (X25519+ML-KEM-768 + Ed25519+ML-DSA-65)
+	// Hybrid Post-Quantum + Classical Keyring (X25519+ML-KEM-768 + Ed25519+ML-DSA-65)
 	pqcKeyring, err := pqc.LoadOrGenerateKeyring(cfg.DataDir)
 	if err != nil {
 		log.Printf("[Security] Warning: Could not initialize hybrid PQC keyring: %v", err)
@@ -117,12 +117,12 @@ func main() {
 		log.Println("[Security] Hybrid PQC active: TLS(X25519MLKEM768) + Encryption(X25519+ML-KEM-768/XChaCha20-Poly1305) + Signatures(Ed25519+ML-DSA-65) + User Data at Rest")
 	}
 
-	// 8. Outbound Mail Queue
+	// Outbound Mail Queue
 	outbound := mail.NewOutboundQueue(cfg, st, dkimMgr)
 	outbound.SetDKIMRegistry(dkimReg)
 	outbound.SetPQCKeyring(pqcKeyring)
 
-	// 9. Inbound SMTP Server (:25)
+	// Inbound SMTP Server (:25)
 	smtpIn := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, false)
 	smtpIn.SetPQCKeyring(pqcKeyring)
 	go func() {
@@ -131,7 +131,7 @@ func main() {
 		}
 	}()
 
-	// 10. Submission SMTP Server (:587)
+	// Submission SMTP Server (:587)
 	smtpSub := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, true)
 	smtpSub.SetPQCKeyring(pqcKeyring)
 	go func() {
@@ -140,7 +140,7 @@ func main() {
 		}
 	}()
 
-	// 11. IMAP Server (:993)
+	// IMAP Server (:993)
 	imapSrv := mail.NewIMAPServer(cfg, st)
 	go func() {
 		if err := imapSrv.Start(); err != nil {
@@ -148,7 +148,7 @@ func main() {
 		}
 	}()
 
-	// 12. Webmail & Addon Store HTTP Server (:8080)
+	// Webmail & Addon Store HTTP Server (:8080)
 	authMgr := web.NewAuthManager(st)
 	mailHdls := web.NewMailHandlers(cfg, st, outbound, broadcaster, dkimMgr)
 	mailHdls.SetDKIMRegistry(dkimReg)

@@ -6,28 +6,28 @@ export const AntManEmailGraphic: React.FC<{ className?: string }> = ({ className
       className={`relative w-72 h-72 sm:w-80 sm:h-80 flex items-center justify-center select-none ${className}`}
       aria-label="MicroMail Quantum Graphic"
     >
-      {/* 1. Deep Ambient White Glow */}
+      {/* Deep Ambient White Glow */}
       <div className="absolute w-56 h-56 rounded-full bg-white/[0.06] blur-3xl pointer-events-none" />
 
-      {/* 2. Shedding Ring: Primary White (Shrink phase) */}
+      {/* Shedding Ring: Primary White (Shrink phase) */}
       <div className="absolute w-36 h-28 sm:w-44 sm:h-32 rounded-3xl border-2 border-white animate-shed-white-shrink pointer-events-none" />
 
-      {/* 3. Shedding Ring: Secondary Staggered White (Shrink phase) */}
+      {/* Shedding Ring: Secondary Staggered White (Shrink phase) */}
       <div className="absolute w-36 h-28 sm:w-44 sm:h-32 rounded-3xl border border-white/70 animate-shed-white-shrink-2 pointer-events-none" />
 
-      {/* 4. Shedding Ring: Primary White (Grow phase) */}
+      {/* Shedding Ring: Primary White (Grow phase) */}
       <div className="absolute w-36 h-28 sm:w-44 sm:h-32 rounded-3xl border-2 border-white animate-shed-white-grow pointer-events-none" />
 
-      {/* 5. Shedding Ring: Secondary Staggered White (Grow phase) */}
+      {/* Shedding Ring: Secondary Staggered White (Grow phase) */}
       <div className="absolute w-36 h-28 sm:w-44 sm:h-32 rounded-3xl border border-white/70 animate-shed-white-grow-2 pointer-events-none" />
 
-      {/* 6. Floating White Quantum Spark Particles */}
+      {/* Floating White Quantum Spark Particles */}
       <div className="absolute -top-2 left-12 w-2 h-2 rounded-full bg-white blur-[0.5px] shadow-[0_0_8px_#ffffff] animate-pulse" />
       <div className="absolute -bottom-3 right-12 w-1.5 h-1.5 rounded-full bg-white blur-[0.5px] shadow-[0_0_8px_#ffffff] animate-pulse" />
       <div className="absolute top-1/2 -left-3 w-1.5 h-1.5 rounded-full bg-white blur-[0.5px] shadow-[0_0_6px_#ffffff] animate-pulse" />
       <div className="absolute top-8 -right-2 w-2 h-2 rounded-full bg-white blur-[0.5px] shadow-[0_0_8px_#ffffff] animate-pulse" />
 
-      {/* 7. Central Core Email Graphic (Ant-Man Shrink & Grow) */}
+      {/* Central Core Email Graphic (Ant-Man Shrink & Grow) */}
       <div className="animate-ant-man-core relative z-10 flex items-center justify-center cursor-default">
         {/* Crisp White Envelope Container */}
         <div className="relative w-36 h-28 sm:w-44 sm:h-32 rounded-3xl p-[2px] bg-white/90 shadow-[0_0_30px_rgba(255,255,255,0.4)]">

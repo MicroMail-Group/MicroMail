@@ -305,7 +305,7 @@ export const DNSSetupView: React.FC = () => {
           </div>
         )}
 
-        {/* 1. Live Port Status & Service Health */}
+        {/* Live Port Status & Service Health */}
         <div className="space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Activity className="w-4 h-4 text-indigo-500" />
@@ -354,7 +354,7 @@ export const DNSSetupView: React.FC = () => {
           </div>
         </div>
 
-        {/* 2. DNS Verification Probe */}
+        {/* DNS Verification Probe */}
         {diagnostics?.dns_checks && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -414,7 +414,7 @@ export const DNSSetupView: React.FC = () => {
           </div>
         )}
 
-        {/* 3. Send Test Email Tool */}
+        {/* Send Test Email Tool */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-indigo-50 dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 flex items-center justify-center flex-shrink-0">
@@ -471,7 +471,7 @@ export const DNSSetupView: React.FC = () => {
           )}
         </div>
 
-        {/* 4. Cloudflare DNS Reference Table */}
+        {/* Cloudflare DNS Reference Table */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
           <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-1">
             <div className="font-bold text-sm text-slate-800 dark:text-slate-200">

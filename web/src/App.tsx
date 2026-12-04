@@ -119,7 +119,7 @@ export const App: React.FC = () => {
     }
   }, [user, refreshAddonUpdates]);
 
-  // 1. Check Setup Status & Authentication on Mount
+  // Check Setup Status & Authentication on Mount
   useEffect(() => {
     fetch('/api/setup/status')
       .then((res) => (res.ok ? res.json() : null))
@@ -156,14 +156,14 @@ export const App: React.FC = () => {
       });
   }, [dispatch]);
 
-  // 2. Load Enabled WASM Addons into dynamic slots
+  // Load Enabled WASM Addons into dynamic slots
   useEffect(() => {
     if (user) {
       addonHost.loadEnabledAddons();
     }
   }, [user]);
 
-  // 3. Fetch Folder Counts
+  // Fetch Folder Counts
   const refreshFolders = useCallback(async () => {
     if (!user) return;
     try {
@@ -177,7 +177,7 @@ export const App: React.FC = () => {
     }
   }, [user, dispatch]);
 
-  // 4. Fetch Threads for Current Folder
+  // Fetch Threads for Current Folder
   const refreshThreads = useCallback(async () => {
     if (!user) return;
     dispatch(setIsLoadingThreads(true));
@@ -212,7 +212,7 @@ export const App: React.FC = () => {
     refreshRef.current = { refreshFolders, refreshThreads };
   }, [refreshFolders, refreshThreads]);
 
-  // 5. Fetch Messages for Selected Thread
+  // Fetch Messages for Selected Thread
   useEffect(() => {
     if (!selectedThreadId || !user) {
       dispatch(setThreadMessages([]));
@@ -231,7 +231,7 @@ export const App: React.FC = () => {
       .finally(() => dispatch(setIsLoadingMessages(false)));
   }, [selectedThreadId, user, dispatch, refreshFolders]);
 
-  // 6. Connect to SSE Stream for Reactive Real-Time Inbound Updates & Tab Resume Handling
+  // Connect to SSE Stream for Reactive Real-Time Inbound Updates & Tab Resume Handling
   useEffect(() => {
     if (!user) return;
 
@@ -468,7 +468,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-full w-full bg-slate-100 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 antialiased overflow-hidden relative">
-      {/* 1. Left Navigation Sidebar (Collapsible with Icon Badges & Icon Compose) */}
+      {/* Left Navigation Sidebar (Collapsible with Icon Badges & Icon Compose) */}
       <Sidebar
         currentFolder={currentFolder}
         onSelectFolder={(f) => {
@@ -491,7 +491,7 @@ export const App: React.FC = () => {
         onToggleCollapse={() => dispatch(toggleSidebarCollapsed())}
       />
 
-      {/* 2. Main Content Area */}
+      {/* Main Content Area */}
       {activeView === 'mail' && (
         <div key="mail-view" className="flex flex-1 h-full overflow-hidden relative animate-view-fade">
           {/* Middle Pane: Thread List */}

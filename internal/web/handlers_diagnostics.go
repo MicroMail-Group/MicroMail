@@ -84,7 +84,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		AllPassed: true,
 	}
 
-	// 1. Port Checks (Verify internal server is listening)
+	// Port Checks (Verify internal server is listening)
 	ports := []struct {
 		port string
 		name string
@@ -116,7 +116,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// 2. DNS MX Check
+	// DNS MX Check
 	mxRecords, err := resolver.LookupMX(ctx, targetDomain)
 	if err != nil || len(mxRecords) == 0 {
 		report.AllPassed = false
@@ -155,7 +155,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	// 3. DNS Hostname A Record Check
+	// DNS Hostname A Record Check
 	ips, err := resolver.LookupHost(ctx, h.cfg.MailHostname)
 	if err != nil || len(ips) == 0 {
 		report.AllPassed = false
@@ -175,7 +175,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
-	// 4. DNS SPF Check
+	// DNS SPF Check
 	txtRecords, err := resolver.LookupTXT(ctx, targetDomain)
 	spfFound := false
 	var spfVal string
@@ -207,7 +207,7 @@ func (h *DiagnosticsHandler) RunDiagnostics(w http.ResponseWriter, r *http.Reque
 		})
 	}
 
-	// 5. DNS DKIM Check
+	// DNS DKIM Check
 	dkimHost := fmt.Sprintf("%s._domainkey.%s", dkimSelector, targetDomain)
 	dkimTxts, err := resolver.LookupTXT(ctx, dkimHost)
 	dkimFound := false
