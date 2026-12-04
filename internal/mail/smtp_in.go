@@ -26,12 +26,17 @@ type SMTPServer struct {
 	store      *store.Store
 	wasmRunner *addons.WASMRunner
 	notifier   Notifier
-	outbound   *OutboundQueue
-	pqcKeyring *pqc.Keyring
+	outbound    *OutboundQueue
+	pqcKeyring  *pqc.Keyring
+	threatIntel *ThreatIntelCache
 }
 
 func (s *SMTPServer) SetPQCKeyring(kr *pqc.Keyring) {
 	s.pqcKeyring = kr
+}
+
+func (s *SMTPServer) SetThreatIntel(ti *ThreatIntelCache) {
+	s.threatIntel = ti
 }
 
 type Notifier interface {
@@ -330,6 +335,15 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 	}
 
 	parsed.Headers["Authentication-Results"] = fmt.Sprintf("spf=%s; dkim=%s", spfResult, dkimResult)
+
+	if s.threatIntel != nil {
+		if hits := s.threatIntel.CheckEmail(parsed.BodyText, parsed.BodyHTML, from, parsed.Headers); len(hits) > 0 {
+			parsed.Headers["X-MicroMail-Threat-Intel"] = strings.Join(hits, "; ")
+		}
+	}
+	if htmlLinks := ExtractHTMLLinkSummary(parsed.BodyHTML); htmlLinks != "" {
+		parsed.Headers["X-MicroMail-HTML-Links"] = htmlLinks
+	}
 
 	var hookAtts []addons.AttachmentData
 	for _, a := range parsed.Attachments {

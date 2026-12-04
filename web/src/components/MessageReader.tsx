@@ -18,6 +18,7 @@ import {
   Image as ImageIcon,
   Paperclip,
   Reply,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
@@ -30,6 +31,40 @@ import { addonHost, type MessageBanner } from '../sdk/AddonHost';
 import { SlotRenderer } from '../sdk/SlotRenderer';
 import { useAppSelector } from '../store';
 import { MessageReaderSkeleton } from './SkeletonLoader';
+
+const PHISHING_TAG_LABELS: Record<string, string> = {
+  'threat-intel-hit': 'Matched community phishing/malware feed',
+  'spoof-mismatch': 'Reply-To differs from sender domain',
+  'link-mismatch': 'Deceptive link text vs. destination URL',
+  'punycode-lookalike': 'Lookalike internationalized (punycode) domain',
+  'ip-url': 'Raw IP-address link',
+  'dangerous-attachment': 'High-risk executable/script attachment',
+  'dkim-fail': 'DKIM signature failed',
+  'spf-fail': 'SPF check failed',
+};
+
+function getPhishingWarnings(messages: Array<{ tags?: string[] }>): string[] {
+  const seen = new Set<string>();
+  const reasons: string[] = [];
+  let hasGeneric = false;
+  for (const m of messages) {
+    for (const tag of m.tags || []) {
+      if (tag === 'phishing-threat') {
+        hasGeneric = true;
+        continue;
+      }
+      const label = PHISHING_TAG_LABELS[tag];
+      if (label && !seen.has(label)) {
+        seen.add(label);
+        reasons.push(label);
+      }
+    }
+  }
+  if (hasGeneric && reasons.length === 0) {
+    reasons.push('Suspicious phishing or spoofing indicators detected');
+  }
+  return reasons;
+}
 
 interface CleanedContent {
   clean: string;
@@ -468,10 +503,10 @@ export const MessageReader: React.FC<MessageReaderProps> = ({
 
       {/* Contextual Spam Notice Banner */}
       {isInSpam && (
-        <div className="mx-6 mt-4 p-3 bg-amber-50 dark:bg-slate-800/90 border border-amber-200/80 dark:border-amber-700/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3 shadow-sm animate-in fade-in duration-200">
-          <div className="flex items-center gap-2">
-            <AlertOctagon className="w-4 h-4 text-amber-600 flex-shrink-0" />
-            <span>
+        <div className="mx-4 md:mx-6 mt-4 p-3 bg-amber-50 dark:bg-slate-800/90 border border-amber-200/80 dark:border-amber-700/60 rounded-xl text-xs text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <AlertOctagon className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5 sm:mt-0" />
+            <span className="leading-relaxed">
               This email was filtered into your Spam folder. If you trust this sender, click{' '}
               <strong>Not Spam</strong> to move it back to your Inbox.
             </span>
@@ -479,18 +514,46 @@ export const MessageReader: React.FC<MessageReaderProps> = ({
           <button
             type="button"
             onClick={() => onMoveFolder('INBOX')}
-            className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold rounded-lg shadow-sm transition-all flex-shrink-0"
+            className="self-start sm:self-center px-3 py-1.5 sm:py-1 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold rounded-lg shadow-sm transition-all flex-shrink-0 whitespace-nowrap"
           >
             Not Spam
           </button>
         </div>
       )}
 
+      {/* Phishing & Spoof Guard Alert Banner (mobile-safe stacked layout) */}
+      {(() => {
+        const phishingReasons = getPhishingWarnings(sortedMessages);
+        if (phishingReasons.length === 0) return null;
+        return (
+          <div className="mx-4 md:mx-6 mt-3 p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200/90 dark:border-rose-800/70 rounded-xl text-xs text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shadow-sm animate-in fade-in duration-200">
+            <div className="flex items-start gap-2 min-w-0">
+              <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-semibold">Phishing &amp; Spoofing Warning</p>
+                <p className="text-[11px] text-rose-800/90 dark:text-rose-300/90 break-words">
+                  {phishingReasons.join(' • ')}
+                </p>
+              </div>
+            </div>
+            {!isInSpam && !isInTrash && (
+              <button
+                type="button"
+                onClick={() => onMoveFolder('Spam')}
+                className="self-start sm:self-center px-3 py-1.5 sm:py-1 bg-rose-600 hover:bg-rose-700 active:scale-95 text-white font-semibold rounded-lg shadow-sm transition-all flex-shrink-0 whitespace-nowrap"
+              >
+                Move to Spam
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Addon Injected Message Banners */}
       {banners.map((b) => (
         <div
           key={b.id}
-          className={`mx-6 mt-3 p-3 rounded-xl text-xs font-medium border flex items-center justify-between gap-3 shadow-sm animate-in fade-in duration-200 ${
+          className={`mx-4 md:mx-6 mt-3 p-3 rounded-xl text-xs font-medium border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 shadow-sm animate-in fade-in duration-200 ${
             b.type === 'warning'
               ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border-amber-200/80 dark:border-amber-800'
               : b.type === 'success'
@@ -498,15 +561,15 @@ export const MessageReader: React.FC<MessageReaderProps> = ({
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700'
           }`}
         >
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 flex-shrink-0 text-indigo-600 dark:text-indigo-400" />
-            <span>{b.text}</span>
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 flex-shrink-0 text-indigo-600 dark:text-indigo-400 mt-0.5 sm:mt-0" />
+            <span className="break-words">{b.text}</span>
           </div>
           {b.actionLabel && b.onAction && (
             <button
               type="button"
               onClick={b.onAction}
-              className="px-3 py-1 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 transition-all flex-shrink-0"
+              className="self-start sm:self-center px-3 py-1.5 sm:py-1 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 transition-all flex-shrink-0 whitespace-nowrap"
             >
               {b.actionLabel}
             </button>

@@ -122,9 +122,14 @@ func main() {
 	outbound.SetDKIMRegistry(dkimReg)
 	outbound.SetPQCKeyring(pqcKeyring)
 
+	// Community Threat-Intel Sync (OpenPhish, URLhaus, Phishing.Database)
+	threatIntel := mail.NewThreatIntelCache(cfg.DataDir)
+	threatIntel.StartSync(ctx, 6*time.Hour)
+
 	// Inbound SMTP Server (:25)
 	smtpIn := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, false)
 	smtpIn.SetPQCKeyring(pqcKeyring)
+	smtpIn.SetThreatIntel(threatIntel)
 	go func() {
 		if err := smtpIn.Start(); err != nil && err != http.ErrServerClosed {
 			log.Printf("[SMTP:25] Inbound server error: %v", err)
