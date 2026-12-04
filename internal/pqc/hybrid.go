@@ -301,3 +301,38 @@ func (k *Keyring) Verify(msg []byte, sigStr string) bool {
 	}
 	return mldsa65.Verify(k.mldsaPub, digest[:], sigContext, dsaSig)
 }
+
+const stringPrefix = "MMHYB1:"
+
+// EncryptString seals a UTF-8 string with X25519 + ML-KEM-768 + XChaCha20-Poly1305
+// and returns a prefixed base64 representation safe for TEXT columns.
+func (k *Keyring) EncryptString(plaintext string) (string, error) {
+	if k == nil || plaintext == "" || strings.HasPrefix(plaintext, stringPrefix) {
+		return plaintext, nil
+	}
+	sealed, err := k.Encrypt([]byte(plaintext))
+	if err != nil {
+		return "", err
+	}
+	return stringPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// DecryptString unseals a string produced by EncryptString. Legacy plaintext values
+// without the MMHYB1: prefix are returned unchanged.
+func (k *Keyring) DecryptString(val string) (string, error) {
+	if !strings.HasPrefix(val, stringPrefix) {
+		return val, nil
+	}
+	if k == nil {
+		return "", errors.New("cannot decrypt hybrid string without keyring")
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(val, stringPrefix))
+	if err != nil {
+		return "", err
+	}
+	plain, err := k.Decrypt(raw)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}

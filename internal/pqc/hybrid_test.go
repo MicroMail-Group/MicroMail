@@ -67,4 +67,21 @@ func TestHybridEncryptionAndSignatures(t *testing.T) {
 	if kr2.Verify([]byte("tampered"), sig) {
 		t.Fatalf("expected tampered message to fail hybrid signature verification")
 	}
+
+	// 3. String field encryption/decryption
+	secret := "JBSWY3DPEHPK3PXP"
+	encStr, err := kr.EncryptString(secret)
+	if err != nil {
+		t.Fatalf("EncryptString: %v", err)
+	}
+	if encStr == secret || len(encStr) < 100 {
+		t.Fatalf("expected encrypted string with MMHYB1: prefix")
+	}
+	decStr, err := kr2.DecryptString(encStr)
+	if err != nil || decStr != secret {
+		t.Fatalf("DecryptString: got %q (err: %v), want %q", decStr, err, secret)
+	}
+	if leg, err := kr2.DecryptString("legacy-plain"); err != nil || leg != "legacy-plain" {
+		t.Fatalf("expected legacy string passthrough, got %q", leg)
+	}
 }

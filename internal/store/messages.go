@@ -130,6 +130,8 @@ func (s *Store) getUserByEmailLocked(email string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.TOTPSecret = s.decryptField(u.TOTPSecret)
+	u.TOTPRecoveryCodes = s.decryptField(u.TOTPRecoveryCodes)
 	u.TOTPEnabled = totpEnabledInt == 1
 	u.IsAdmin = isAdminInt == 1
 	return &u, nil
@@ -152,6 +154,8 @@ func (s *Store) GetUserByID(id string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.TOTPSecret = s.decryptField(u.TOTPSecret)
+	u.TOTPRecoveryCodes = s.decryptField(u.TOTPRecoveryCodes)
 	u.TOTPEnabled = totpEnabledInt == 1
 	u.IsAdmin = isAdminInt == 1
 	return &u, nil
@@ -165,7 +169,7 @@ func (s *Store) EnableUserTOTP(userID, secret, recoveryCodesJSON string) error {
 		UPDATE users
 		SET totp_secret = ?, totp_enabled = 1, totp_recovery_codes = ?
 		WHERE id = ?
-	`, secret, recoveryCodesJSON, userID)
+	`, s.encryptField(secret), s.encryptField(recoveryCodesJSON), userID)
 	return err
 }
 
@@ -190,6 +194,7 @@ func (s *Store) ValidateAndConsumeRecoveryCode(userID, code string) (bool, error
 	if err := row.Scan(&rawJSON); err != nil {
 		return false, err
 	}
+	rawJSON = s.decryptField(rawJSON)
 
 	var codes []string
 	if err := json.Unmarshal([]byte(rawJSON), &codes); err != nil {
@@ -213,7 +218,7 @@ func (s *Store) ValidateAndConsumeRecoveryCode(userID, code string) (bool, error
 	codes = append(codes[:foundIndex], codes[foundIndex+1:]...)
 	newJSON, _ := json.Marshal(codes)
 
-	_, err := s.db.Exec(`UPDATE users SET totp_recovery_codes = ? WHERE id = ?`, string(newJSON), userID)
+	_, err := s.db.Exec(`UPDATE users SET totp_recovery_codes = ? WHERE id = ?`, s.encryptField(string(newJSON)), userID)
 	if err != nil {
 		return false, err
 	}
@@ -477,17 +482,21 @@ func (s *Store) CreateMessage(msg *Message) error {
 			attachments, tags, spam_score, is_read, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, msg.ID, msg.UserID, msg.IMAPUID, msg.Folder, msg.ThreadID, msg.MessageIDHeader, msg.InReplyTo,
-		msg.Sender, string(recipientsJSON), msg.Subject, msg.Snippet, msg.BodyText, msg.BodyHTML,
+		msg.Sender, string(recipientsJSON),
+		s.encryptField(msg.Subject), s.encryptField(msg.Snippet), s.encryptField(msg.BodyText), s.encryptField(msg.BodyHTML),
 		msg.RawBlobPath, string(attachmentsJSON), string(tagsJSON), msg.SpamScore, isReadInt, msg.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("failed to insert message: %w", err)
 	}
 
-	// Insert into FTS5 index
-	_, _ = tx.Exec(`
-		INSERT INTO messages_fts (message_id, subject, sender, body_text)
-		VALUES (?, ?, ?, ?)
-	`, msg.ID, msg.Subject, msg.Sender, msg.BodyText)
+	// Only populate FTS5 when encryption keyring is not active; when keyring is active,
+	// SearchMessages searches decrypted user messages so no plaintext leaks into FTS5.
+	if s.pqcKeyring == nil {
+		_, _ = tx.Exec(`
+			INSERT INTO messages_fts (message_id, subject, sender, body_text)
+			VALUES (?, ?, ?, ?)
+		`, msg.ID, msg.Subject, msg.Sender, msg.BodyText)
+	}
 
 	return tx.Commit()
 }
@@ -503,7 +512,7 @@ func (s *Store) GetMessageByID(id string) (*Message, error) {
 		FROM messages WHERE id = ?
 	`, id)
 
-	return scanMessage(row)
+	return s.scanMessage(row)
 }
 
 func (s *Store) ListMessages(userID, folder string, limit, offset int) ([]*Message, error) {
@@ -530,7 +539,7 @@ func (s *Store) ListMessages(userID, folder string, limit, offset int) ([]*Messa
 
 	var result []*Message
 	for rows.Next() {
-		m, err := scanMessageRows(rows)
+		m, err := s.scanMessageRows(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -597,6 +606,8 @@ func (s *Store) ListThreads(userID, folder string, limit, offset int) ([]*Thread
 		if err != nil {
 			return nil, err
 		}
+		ts.Subject = s.decryptField(ts.Subject)
+		ts.Snippet = s.decryptField(ts.Snippet)
 		ts.HasUnread = unreadCount > 0
 		_ = json.Unmarshal([]byte(tagsJSON), &ts.Tags)
 		threads = append(threads, &ts)
@@ -624,7 +635,7 @@ func (s *Store) GetThreadMessages(threadID string) ([]*Message, error) {
 
 	var result []*Message
 	for rows.Next() {
-		m, err := scanMessageRows(rows)
+		m, err := s.scanMessageRows(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -652,7 +663,7 @@ func (s *Store) GetUserThreadMessages(userID, threadID string) ([]*Message, erro
 
 	var result []*Message
 	for rows.Next() {
-		m, err := scanMessageRows(rows)
+		m, err := s.scanMessageRows(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -675,6 +686,43 @@ func (s *Store) SearchMessages(userID, query string, limit int) ([]*Message, err
 	if cleaned == "" {
 		return nil, nil
 	}
+
+	// When PQC field encryption is active, search decrypted user messages in memory
+	// so no plaintext message bodies need to be stored in messages_fts.
+	if s.pqcKeyring != nil {
+		rows, err := s.db.Query(`
+			SELECT id, user_id, imap_uid, folder, thread_id, message_id_header, in_reply_to,
+			       sender, recipients, subject, snippet, body_text, body_html, raw_blob_path,
+			       attachments, tags, spam_score, is_read, created_at
+			FROM messages
+			WHERE user_id = ?
+			ORDER BY created_at DESC
+		`, userID)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		needle := strings.ToLower(cleaned)
+		var result []*Message
+		for rows.Next() {
+			m, err := s.scanMessageRows(rows)
+			if err != nil {
+				return nil, err
+			}
+			if strings.Contains(strings.ToLower(m.Subject), needle) ||
+				strings.Contains(strings.ToLower(m.Sender), needle) ||
+				strings.Contains(strings.ToLower(m.BodyText), needle) ||
+				strings.Contains(strings.ToLower(m.Snippet), needle) {
+				result = append(result, m)
+				if len(result) >= limit {
+					break
+				}
+			}
+		}
+		return result, nil
+	}
+
 	ftsQuery := fmt.Sprintf("\"%s\"*", cleaned)
 
 	rows, err := s.db.Query(`
@@ -706,7 +754,7 @@ func (s *Store) SearchMessages(userID, query string, limit int) ([]*Message, err
 
 	var result []*Message
 	for rows.Next() {
-		m, err := scanMessageRows(rows)
+		m, err := s.scanMessageRows(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -760,7 +808,7 @@ func (s *Store) UpdateMessageBodyAndAttachments(messageID string, bodyHTML strin
 		attJSON = []byte("[]")
 	}
 
-	_, err = s.db.Exec(`UPDATE messages SET body_html = ?, attachments = ? WHERE id = ?`, bodyHTML, string(attJSON), messageID)
+	_, err = s.db.Exec(`UPDATE messages SET body_html = ?, attachments = ? WHERE id = ?`, s.encryptField(bodyHTML), string(attJSON), messageID)
 	return err
 }
 
@@ -1196,7 +1244,7 @@ func (s *Store) ResegmentUserMailboxes(domain, adminEmail string) error {
 	return nil
 }
 
-func scanMessage(row *sql.Row) (*Message, error) {
+func (s *Store) scanMessage(row *sql.Row) (*Message, error) {
 	var m Message
 	var recipientsJSON, tagsJSON, attachmentsJSON string
 	var isReadInt int
@@ -1209,6 +1257,10 @@ func scanMessage(row *sql.Row) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.Subject = s.decryptField(m.Subject)
+	m.Snippet = s.decryptField(m.Snippet)
+	m.BodyText = s.decryptField(m.BodyText)
+	m.BodyHTML = s.decryptField(m.BodyHTML)
 	m.IsRead = isReadInt == 1
 	_ = json.Unmarshal([]byte(recipientsJSON), &m.Recipients)
 	_ = json.Unmarshal([]byte(tagsJSON), &m.Tags)
@@ -1216,7 +1268,7 @@ func scanMessage(row *sql.Row) (*Message, error) {
 	return &m, nil
 }
 
-func scanMessageRows(rows *sql.Rows) (*Message, error) {
+func (s *Store) scanMessageRows(rows *sql.Rows) (*Message, error) {
 	var m Message
 	var recipientsJSON, tagsJSON, attachmentsJSON string
 	var isReadInt int
@@ -1229,6 +1281,10 @@ func scanMessageRows(rows *sql.Rows) (*Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.Subject = s.decryptField(m.Subject)
+	m.Snippet = s.decryptField(m.Snippet)
+	m.BodyText = s.decryptField(m.BodyText)
+	m.BodyHTML = s.decryptField(m.BodyHTML)
 	m.IsRead = isReadInt == 1
 	_ = json.Unmarshal([]byte(recipientsJSON), &m.Recipients)
 	_ = json.Unmarshal([]byte(tagsJSON), &m.Tags)

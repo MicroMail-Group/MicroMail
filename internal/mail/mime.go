@@ -85,6 +85,10 @@ func ReadBlobFile(absPath string, kr *pqc.Keyring) ([]byte, error) {
 }
 
 func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
+	return ParseMIMEWithKeyring(raw, dataDir, nil)
+}
+
+func ParseMIMEWithKeyring(raw []byte, dataDir string, kr *pqc.Keyring) (*ParsedEmail, error) {
 	mr, err := mail.CreateReader(bytes.NewReader(raw))
 	if err != nil {
 		// Fallback simple line parsing if reader fails
@@ -183,7 +187,13 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 				attFile := fmt.Sprintf("%s_%s", uuid.New().String(), filepath.Base(filename))
 				absAttPath := filepath.Join(absDir, attFile)
 
-				if err := os.WriteFile(absAttPath, b, 0644); err == nil {
+				dataToWrite := b
+				if kr != nil {
+					if sealed, encErr := kr.Encrypt(b); encErr == nil {
+						dataToWrite = sealed
+					}
+				}
+				if err := os.WriteFile(absAttPath, dataToWrite, 0644); err == nil {
 					relPath := filepath.ToSlash(filepath.Join(relDir, attFile))
 					parsed.Attachments = append(parsed.Attachments, AttachmentMeta{
 						Filename:    filename,
@@ -222,22 +232,28 @@ func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
 			attFile := fmt.Sprintf("%s_%s", uuid.New().String(), filepath.Base(filename))
 			absAttPath := filepath.Join(absDir, attFile)
 
-			f, err := os.Create(absAttPath)
-			if err == nil {
-				n, _ := io.Copy(f, p.Body)
-				f.Close()
-				relPath := filepath.ToSlash(filepath.Join(relDir, attFile))
-				parsed.Attachments = append(parsed.Attachments, AttachmentMeta{
-					Filename:    filename,
-					ContentType: contentType,
-					Size:        n,
-					Path:        relPath,
-					ContentID:   contentID,
-				})
-				if contentID != "" {
-					blobURL := "/api/blobs/" + relPath
-					cidMap[contentID] = blobURL
-					cidMap["<"+contentID+">"] = blobURL
+			attBytes, readErr := io.ReadAll(p.Body)
+			if readErr == nil {
+				dataToWrite := attBytes
+				if kr != nil {
+					if sealed, encErr := kr.Encrypt(attBytes); encErr == nil {
+						dataToWrite = sealed
+					}
+				}
+				if err := os.WriteFile(absAttPath, dataToWrite, 0644); err == nil {
+					relPath := filepath.ToSlash(filepath.Join(relDir, attFile))
+					parsed.Attachments = append(parsed.Attachments, AttachmentMeta{
+						Filename:    filename,
+						ContentType: contentType,
+						Size:        int64(len(attBytes)),
+						Path:        relPath,
+						ContentID:   contentID,
+					})
+					if contentID != "" {
+						blobURL := "/api/blobs/" + relPath
+						cidMap[contentID] = blobURL
+						cidMap["<"+contentID+">"] = blobURL
+					}
 				}
 			}
 		}
@@ -427,7 +443,7 @@ func ResolveMessageInlineImagesWithKeyring(dataDir string, bodyHTML string, atta
 	if rawBlobPath != "" {
 		absBlob := filepath.Join(dataDir, "blobs", rawBlobPath)
 		if rawBytes, err := ReadBlobFile(absBlob, kr); err == nil {
-			parsed, err := ParseMIME(rawBytes, dataDir)
+			parsed, err := ParseMIMEWithKeyring(rawBytes, dataDir, kr)
 			if err == nil {
 				for _, att := range parsed.Attachments {
 					if att.ContentID != "" {

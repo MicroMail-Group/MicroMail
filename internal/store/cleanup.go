@@ -445,3 +445,99 @@ func (s *Store) RepairMessageFormatting() error {
 
 	return tx.Commit()
 }
+
+// EncryptExistingUserData encrypts any legacy plaintext user TOTP secrets, recovery codes,
+// message bodies/subjects/snippets, and email templates in SQLite using the hybrid PQC keyring,
+// and purges plaintext content from messages_fts.
+func (s *Store) EncryptExistingUserData() error {
+	if s.pqcKeyring == nil {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// 1. Encrypt user TOTP secrets & recovery codes
+	uRows, err := tx.Query(`SELECT id, COALESCE(totp_secret, ''), COALESCE(totp_recovery_codes, '') FROM users`)
+	if err == nil {
+		type uUpd struct{ id, sec, rec string }
+		var uList []uUpd
+		for uRows.Next() {
+			var id, sec, rec string
+			if uRows.Scan(&id, &sec, &rec) == nil {
+				encSec := s.encryptField(sec)
+				encRec := s.encryptField(rec)
+				if encSec != sec || encRec != rec {
+					uList = append(uList, uUpd{id, encSec, encRec})
+				}
+			}
+		}
+		uRows.Close()
+		for _, u := range uList {
+			_, _ = tx.Exec(`UPDATE users SET totp_secret = ?, totp_recovery_codes = ? WHERE id = ?`, u.sec, u.rec, u.id)
+		}
+	}
+
+	// 2. Encrypt message subjects, snippets, and bodies
+	mRows, err := tx.Query(`
+		SELECT id, COALESCE(subject, ''), COALESCE(snippet, ''), COALESCE(body_text, ''), COALESCE(body_html, '')
+		FROM messages
+		WHERE (subject != '' AND subject NOT LIKE 'MMHYB1:%')
+		   OR (snippet != '' AND snippet NOT LIKE 'MMHYB1:%')
+		   OR (body_text != '' AND body_text NOT LIKE 'MMHYB1:%')
+		   OR (body_html != '' AND body_html NOT LIKE 'MMHYB1:%')
+	`)
+	if err == nil {
+		type mUpd struct{ id, subj, snip, bText, bHTML string }
+		var mList []mUpd
+		for mRows.Next() {
+			var id, subj, snip, bText, bHTML string
+			if mRows.Scan(&id, &subj, &snip, &bText, &bHTML) == nil {
+				mList = append(mList, mUpd{
+					id:    id,
+					subj:  s.encryptField(subj),
+					snip:  s.encryptField(snip),
+					bText: s.encryptField(bText),
+					bHTML: s.encryptField(bHTML),
+				})
+			}
+		}
+		mRows.Close()
+		for _, m := range mList {
+			_, _ = tx.Exec(`UPDATE messages SET subject = ?, snippet = ?, body_text = ?, body_html = ? WHERE id = ?`,
+				m.subj, m.snip, m.bText, m.bHTML, m.id)
+		}
+	}
+
+	// 3. Encrypt email templates
+	tRows, err := tx.Query(`SELECT id, COALESCE(subject, ''), COALESCE(body, '') FROM email_templates`)
+	if err == nil {
+		type tUpd struct{ id, subj, body string }
+		var tList []tUpd
+		for tRows.Next() {
+			var id, subj, body string
+			if tRows.Scan(&id, &subj, &body) == nil {
+				encSubj := s.encryptField(subj)
+				encBody := s.encryptField(body)
+				if encSubj != subj || encBody != body {
+					tList = append(tList, tUpd{id, encSubj, encBody})
+				}
+			}
+		}
+		tRows.Close()
+		for _, t := range tList {
+			_, _ = tx.Exec(`UPDATE email_templates SET subject = ?, body = ? WHERE id = ?`, t.subj, t.body, t.id)
+		}
+	}
+
+	// Clear plaintext FTS5 index so no unencrypted message content remains on disk
+	_, _ = tx.Exec(`DELETE FROM messages_fts`)
+
+	return tx.Commit()
+}

@@ -296,8 +296,8 @@ func (s *smtpSession) Data(r io.Reader) error {
 }
 
 func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte, conn *smtp.Conn) error {
-	// Parse MIME
-	parsed, err := ParseMIME(raw, s.cfg.DataDir)
+	// Parse MIME (encrypting attachments/inline images at rest when keyring is active)
+	parsed, err := ParseMIMEWithKeyring(raw, s.cfg.DataDir, s.pqcKeyring)
 	if err != nil {
 		log.Printf("[SMTP] MIME parse error: %v", err)
 	}

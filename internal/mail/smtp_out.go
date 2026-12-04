@@ -146,7 +146,7 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 	}
 
 	// Save copy to user's Sent folder (hybrid encrypted at rest when keyring is active)
-	parsed, _ := ParseMIME(signedData, q.cfg.DataDir)
+	parsed, _ := ParseMIMEWithKeyring(signedData, q.cfg.DataDir, q.pqcKeyring)
 	blobPath, _ := SaveRawEmailBlobEncrypted(q.cfg.DataDir, signedData, q.pqcKeyring)
 
 	sentMsg := &store.Message{

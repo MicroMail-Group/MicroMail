@@ -3,8 +3,11 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"micromail/internal/pqc"
 )
 
 func TestBlobCleanupOnDeleteAndSharedReference(t *testing.T) {
@@ -141,5 +144,53 @@ func TestBlobCleanupOnDeleteAndSharedReference(t *testing.T) {
 	}
 	if fixed.BodyText != "Hello Sean!" {
 		t.Fatalf("expected clean BodyText 'Hello Sean!', got %q", fixed.BodyText)
+	}
+
+	// 5. Verify hybrid PQC user data encryption (TOTP secrets, recovery codes, messages, templates)
+	kr, err := pqc.LoadOrGenerateKeyring(tempDir)
+	if err != nil {
+		t.Fatalf("LoadOrGenerateKeyring: %v", err)
+	}
+	st.SetPQCKeyring(kr)
+
+	if err := st.EnableUserTOTP(u1.ID, "JBSWY3DPEHPK3PXP", `["ABCD-1234","EFGH-5678"]`); err != nil {
+		t.Fatalf("EnableUserTOTP: %v", err)
+	}
+	if _, err := st.CreateTemplate(u1.ID, "Welcome", "Welcome Subject", "Secret template body"); err != nil {
+		t.Fatalf("CreateTemplate: %v", err)
+	}
+	if err := st.EncryptExistingUserData(); err != nil {
+		t.Fatalf("EncryptExistingUserData: %v", err)
+	}
+
+	// Raw DB values must be encrypted with MMHYB1:
+	var rawSecret, rawSubj, rawTplBody string
+	_ = st.DB().QueryRow(`SELECT totp_secret FROM users WHERE id = ?`, u1.ID).Scan(&rawSecret)
+	_ = st.DB().QueryRow(`SELECT subject FROM messages WHERE id = ?`, badMsg.ID).Scan(&rawSubj)
+	_ = st.DB().QueryRow(`SELECT body FROM email_templates WHERE user_id = ?`, u1.ID).Scan(&rawTplBody)
+	if !strings.HasPrefix(rawSecret, "MMHYB1:") || !strings.HasPrefix(rawSubj, "MMHYB1:") || !strings.HasPrefix(rawTplBody, "MMHYB1:") {
+		t.Fatalf("expected MMHYB1: encrypted columns in SQLite, got secret=%q subj=%q tpl=%q", rawSecret, rawSubj, rawTplBody)
+	}
+
+	// Store reads must transparently decrypt
+	uGot, err := st.GetUserByID(u1.ID)
+	if err != nil || uGot.TOTPSecret != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("expected decrypted TOTP secret, got %q (err: %v)", uGot.TOTPSecret, err)
+	}
+	consumed, err := st.ValidateAndConsumeRecoveryCode(u1.ID, "ABCD-1234")
+	if err != nil || !consumed {
+		t.Fatalf("expected recovery code to validate & consume, got %v (err: %v)", consumed, err)
+	}
+	mGot, err := st.GetMessageByID(badMsg.ID)
+	if err != nil || mGot.Subject != "Welcome, Sean Loper!" || mGot.BodyText != "Hello Sean!" {
+		t.Fatalf("expected decrypted message, got %+v (err: %v)", mGot, err)
+	}
+	searchHits, err := st.SearchMessages(u1.ID, "Welcome", 10)
+	if err != nil || len(searchHits) != 1 {
+		t.Fatalf("expected SearchMessages to match encrypted message, got %d (err: %v)", len(searchHits), err)
+	}
+	tpls, err := st.ListTemplates(u1.ID)
+	if err != nil || len(tpls) != 1 || tpls[0].Body != "Secret template body" {
+		t.Fatalf("expected decrypted template, got %+v (err: %v)", tpls, err)
 	}
 }

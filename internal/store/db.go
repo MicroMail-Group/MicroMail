@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"micromail/internal/pqc"
 	_ "modernc.org/sqlite"
 )
 
@@ -14,9 +15,36 @@ import (
 var migrationsFS embed.FS
 
 type Store struct {
-	db      *sql.DB
-	dataDir string
-	mu      sync.RWMutex
+	db         *sql.DB
+	dataDir    string
+	pqcKeyring *pqc.Keyring
+	mu         sync.RWMutex
+}
+
+func (s *Store) SetPQCKeyring(kr *pqc.Keyring) {
+	s.mu.Lock()
+	s.pqcKeyring = kr
+	s.mu.Unlock()
+}
+
+func (s *Store) encryptField(plaintext string) string {
+	if s.pqcKeyring == nil || plaintext == "" {
+		return plaintext
+	}
+	if enc, err := s.pqcKeyring.EncryptString(plaintext); err == nil {
+		return enc
+	}
+	return plaintext
+}
+
+func (s *Store) decryptField(val string) string {
+	if s.pqcKeyring == nil || val == "" {
+		return val
+	}
+	if dec, err := s.pqcKeyring.DecryptString(val); err == nil {
+		return dec
+	}
+	return val
 }
 
 func Open(dataDir string) (*Store, error) {

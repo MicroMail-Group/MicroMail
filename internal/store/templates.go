@@ -38,6 +38,8 @@ func (s *Store) ListTemplates(userID string) ([]*EmailTemplate, error) {
 		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Subject, &t.Body, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan template: %w", err)
 		}
+		t.Subject = s.decryptField(t.Subject)
+		t.Body = s.decryptField(t.Body)
 		templates = append(templates, &t)
 	}
 	if templates == nil {
@@ -58,7 +60,7 @@ func (s *Store) CreateTemplate(userID, name, subject, body string) (*EmailTempla
 	_, err := s.db.Exec(`
 		INSERT INTO email_templates (id, user_id, name, subject, body, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, id, userID, name, subject, body, now, now)
+	`, id, userID, name, s.encryptField(subject), s.encryptField(body), now, now)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert template: %w", err)
 	}
@@ -83,7 +85,7 @@ func (s *Store) UpdateTemplate(id, userID, name, subject, body string) (*EmailTe
 		UPDATE email_templates
 		SET name = ?, subject = ?, body = ?, updated_at = ?
 		WHERE id = ? AND user_id = ?
-	`, name, subject, body, now, id, userID)
+	`, name, s.encryptField(subject), s.encryptField(body), now, id, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to update template: %w", err)
 	}

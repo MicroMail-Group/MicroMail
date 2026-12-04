@@ -110,7 +110,11 @@ func main() {
 	if err != nil {
 		log.Printf("[Security] Warning: Could not initialize hybrid PQC keyring: %v", err)
 	} else {
-		log.Println("[Security] Hybrid PQC active: TLS(X25519MLKEM768) + Encryption(X25519+ML-KEM-768/XChaCha20-Poly1305) + Signatures(Ed25519+ML-DSA-65)")
+		st.SetPQCKeyring(pqcKeyring)
+		if encErr := st.EncryptExistingUserData(); encErr != nil {
+			log.Printf("[Security] Warning: Legacy user data encryption pass: %v", encErr)
+		}
+		log.Println("[Security] Hybrid PQC active: TLS(X25519MLKEM768) + Encryption(X25519+ML-KEM-768/XChaCha20-Poly1305) + Signatures(Ed25519+ML-DSA-65) + User Data at Rest")
 	}
 
 	// 8. Outbound Mail Queue
