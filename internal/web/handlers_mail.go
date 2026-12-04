@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"micromail/internal/config"
 	"micromail/internal/mail"
+	"micromail/internal/pqc"
 	"micromail/internal/store"
 )
 
@@ -26,6 +28,7 @@ type MailHandlers struct {
 	broadcaster *SSEBroadcaster
 	dkimMgr     *mail.DKIMManager
 	dkimReg     *mail.DKIMRegistry
+	pqcKeyring  *pqc.Keyring
 }
 
 func NewMailHandlers(cfg *config.Config, s *store.Store, outbound *mail.OutboundQueue, b *SSEBroadcaster, dkimMgr *mail.DKIMManager) *MailHandlers {
@@ -40,6 +43,10 @@ func NewMailHandlers(cfg *config.Config, s *store.Store, outbound *mail.Outbound
 
 func (h *MailHandlers) SetDKIMRegistry(reg *mail.DKIMRegistry) {
 	h.dkimReg = reg
+}
+
+func (h *MailHandlers) SetPQCKeyring(kr *pqc.Keyring) {
+	h.pqcKeyring = kr
 }
 
 func (h *MailHandlers) GetFolders(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +112,7 @@ func (h *MailHandlers) GetThreadMessages(w http.ResponseWriter, r *http.Request)
 		m.IsRead = true
 		// Automatically resolve inline cid: images if present
 		if strings.Contains(m.BodyHTML, "cid:") {
-			if newHTML, newAtts, changed := mail.ResolveMessageInlineImages(h.cfg.DataDir, m.BodyHTML, toMailAttachments(m.Attachments), m.RawBlobPath); changed {
+			if newHTML, newAtts, changed := mail.ResolveMessageInlineImagesWithKeyring(h.cfg.DataDir, m.BodyHTML, toMailAttachments(m.Attachments), m.RawBlobPath, h.pqcKeyring); changed {
 				m.BodyHTML = newHTML
 				m.Attachments = toStoreAttachments(newAtts)
 				_ = h.store.UpdateMessageBodyAndAttachments(m.ID, m.BodyHTML, m.Attachments)
@@ -132,7 +139,7 @@ func (h *MailHandlers) GetMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Automatically resolve inline cid: images if present
 	if strings.Contains(msg.BodyHTML, "cid:") {
-		if newHTML, newAtts, changed := mail.ResolveMessageInlineImages(h.cfg.DataDir, msg.BodyHTML, toMailAttachments(msg.Attachments), msg.RawBlobPath); changed {
+		if newHTML, newAtts, changed := mail.ResolveMessageInlineImagesWithKeyring(h.cfg.DataDir, msg.BodyHTML, toMailAttachments(msg.Attachments), msg.RawBlobPath, h.pqcKeyring); changed {
 			msg.BodyHTML = newHTML
 			msg.Attachments = toStoreAttachments(newAtts)
 			_ = h.store.UpdateMessageBodyAndAttachments(msg.ID, msg.BodyHTML, msg.Attachments)
@@ -378,8 +385,14 @@ func (h *MailHandlers) DownloadBlob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	absPath := filepath.Join(h.cfg.DataDir, "blobs", cleanRel)
-	if _, err := os.Stat(absPath); os.IsNotExist(err) {
+	info, err := os.Stat(absPath)
+	if os.IsNotExist(err) {
 		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+
+	if data, readErr := mail.ReadBlobFile(absPath, h.pqcKeyring); readErr == nil {
+		http.ServeContent(w, r, filepath.Base(absPath), info.ModTime(), bytes.NewReader(data))
 		return
 	}
 

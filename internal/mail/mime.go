@@ -12,6 +12,7 @@ import (
 	"github.com/emersion/go-message"
 	"github.com/emersion/go-message/mail"
 	"github.com/google/uuid"
+	"micromail/internal/pqc"
 	"micromail/internal/store"
 )
 
@@ -41,6 +42,10 @@ type AttachmentMeta struct {
 }
 
 func SaveRawEmailBlob(dataDir string, raw []byte) (string, error) {
+	return SaveRawEmailBlobEncrypted(dataDir, raw, nil)
+}
+
+func SaveRawEmailBlobEncrypted(dataDir string, raw []byte, kr *pqc.Keyring) (string, error) {
 	now := time.Now()
 	relDir := filepath.Join(fmt.Sprintf("%04d", now.Year()), fmt.Sprintf("%02d", int(now.Month())))
 	absDir := filepath.Join(dataDir, "blobs", relDir)
@@ -48,15 +53,35 @@ func SaveRawEmailBlob(dataDir string, raw []byte) (string, error) {
 		return "", err
 	}
 
+	dataToWrite := raw
+	if kr != nil {
+		if sealed, err := kr.Encrypt(raw); err == nil {
+			dataToWrite = sealed
+		}
+	}
+
 	filename := fmt.Sprintf("%s.eml", uuid.New().String())
 	absPath := filepath.Join(absDir, filename)
 
-	if err := os.WriteFile(absPath, raw, 0644); err != nil {
+	if err := os.WriteFile(absPath, dataToWrite, 0644); err != nil {
 		return "", err
 	}
 
 	// Return relative path from blobs directory for portability
 	return filepath.Join(relDir, filename), nil
+}
+
+// ReadBlobFile reads a blob from disk, transparently decrypting hybrid-encrypted blobs
+// while passing through legacy unencrypted blobs unchanged.
+func ReadBlobFile(absPath string, kr *pqc.Keyring) ([]byte, error) {
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, err
+	}
+	if pqc.IsEncrypted(raw) {
+		return kr.Decrypt(raw)
+	}
+	return raw, nil
 }
 
 func ParseMIME(raw []byte, dataDir string) (*ParsedEmail, error) {
@@ -375,6 +400,10 @@ func replaceCID(html, cid, blobURL string) string {
 }
 
 func ResolveMessageInlineImages(dataDir string, bodyHTML string, attachments []AttachmentMeta, rawBlobPath string) (string, []AttachmentMeta, bool) {
+	return ResolveMessageInlineImagesWithKeyring(dataDir, bodyHTML, attachments, rawBlobPath, nil)
+}
+
+func ResolveMessageInlineImagesWithKeyring(dataDir string, bodyHTML string, attachments []AttachmentMeta, rawBlobPath string, kr *pqc.Keyring) (string, []AttachmentMeta, bool) {
 	if !strings.Contains(bodyHTML, "cid:") {
 		return bodyHTML, attachments, false
 	}
@@ -397,7 +426,7 @@ func ResolveMessageInlineImages(dataDir string, bodyHTML string, attachments []A
 
 	if rawBlobPath != "" {
 		absBlob := filepath.Join(dataDir, "blobs", rawBlobPath)
-		if rawBytes, err := os.ReadFile(absBlob); err == nil {
+		if rawBytes, err := ReadBlobFile(absBlob, kr); err == nil {
 			parsed, err := ParseMIME(rawBytes, dataDir)
 			if err == nil {
 				for _, att := range parsed.Attachments {

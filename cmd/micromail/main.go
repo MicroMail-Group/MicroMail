@@ -12,6 +12,7 @@ import (
 	"micromail/internal/addons"
 	"micromail/internal/config"
 	"micromail/internal/mail"
+	"micromail/internal/pqc"
 	"micromail/internal/store"
 	"micromail/internal/web"
 )
@@ -104,12 +105,22 @@ func main() {
 	// 7. Addon Manager
 	addonMgr := addons.NewManager(cfg.DataDir, cfg.AddonRegistryURL, st, wasmRunner)
 
+	// 7b. Hybrid Post-Quantum + Classical Keyring (X25519+ML-KEM-768 + Ed25519+ML-DSA-65)
+	pqcKeyring, err := pqc.LoadOrGenerateKeyring(cfg.DataDir)
+	if err != nil {
+		log.Printf("[Security] Warning: Could not initialize hybrid PQC keyring: %v", err)
+	} else {
+		log.Println("[Security] Hybrid PQC active: TLS(X25519MLKEM768) + Encryption(X25519+ML-KEM-768/XChaCha20-Poly1305) + Signatures(Ed25519+ML-DSA-65)")
+	}
+
 	// 8. Outbound Mail Queue
 	outbound := mail.NewOutboundQueue(cfg, st, dkimMgr)
 	outbound.SetDKIMRegistry(dkimReg)
+	outbound.SetPQCKeyring(pqcKeyring)
 
 	// 9. Inbound SMTP Server (:25)
 	smtpIn := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, false)
+	smtpIn.SetPQCKeyring(pqcKeyring)
 	go func() {
 		if err := smtpIn.Start(); err != nil && err != http.ErrServerClosed {
 			log.Printf("[SMTP:25] Inbound server error: %v", err)
@@ -118,6 +129,7 @@ func main() {
 
 	// 10. Submission SMTP Server (:587)
 	smtpSub := mail.NewSMTPServer(cfg, st, wasmRunner, broadcaster, outbound, true)
+	smtpSub.SetPQCKeyring(pqcKeyring)
 	go func() {
 		if err := smtpSub.Start(); err != nil && err != http.ErrServerClosed {
 			log.Printf("[SMTP:587] Submission server error: %v", err)
@@ -136,6 +148,7 @@ func main() {
 	authMgr := web.NewAuthManager(st)
 	mailHdls := web.NewMailHandlers(cfg, st, outbound, broadcaster, dkimMgr)
 	mailHdls.SetDKIMRegistry(dkimReg)
+	mailHdls.SetPQCKeyring(pqcKeyring)
 	storeHdls := web.NewStoreHandlers(addonMgr, st, wasmRunner)
 	setupHdls := web.NewSetupHandlers(cfg, st, authMgr, dkimMgr)
 	setupHdls.SetDKIMRegistry(dkimReg)

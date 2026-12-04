@@ -47,11 +47,8 @@ func NewIMAPServer(cfg *config.Config, s *store.Store) *IMAPServer {
 	}
 
 	if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-		if cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile); err == nil {
-			opts.TLSConfig = &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			}
+		if tlsCfg, err := NewHybridServerTLSConfig(cfg.TLSCertFile, cfg.TLSKeyFile); err == nil {
+			opts.TLSConfig = tlsCfg
 		}
 	}
 

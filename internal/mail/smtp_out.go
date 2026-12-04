@@ -3,7 +3,6 @@ package mail
 import (
 	"bytes"
 	"crypto"
-	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -18,6 +17,7 @@ import (
 	"github.com/emersion/go-msgauth/dkim"
 	"github.com/google/uuid"
 	"micromail/internal/config"
+	"micromail/internal/pqc"
 	"micromail/internal/store"
 )
 
@@ -28,10 +28,11 @@ type OutboundAttachment struct {
 }
 
 type OutboundQueue struct {
-	cfg     *config.Config
-	store   *store.Store
-	dkimMgr *DKIMManager
-	dkimReg *DKIMRegistry
+	cfg        *config.Config
+	store      *store.Store
+	dkimMgr    *DKIMManager
+	dkimReg    *DKIMRegistry
+	pqcKeyring *pqc.Keyring
 }
 
 func NewOutboundQueue(cfg *config.Config, s *store.Store, dkimMgr *DKIMManager) *OutboundQueue {
@@ -44,6 +45,10 @@ func NewOutboundQueue(cfg *config.Config, s *store.Store, dkimMgr *DKIMManager) 
 
 func (q *OutboundQueue) SetDKIMRegistry(reg *DKIMRegistry) {
 	q.dkimReg = reg
+}
+
+func (q *OutboundQueue) SetPQCKeyring(kr *pqc.Keyring) {
+	q.pqcKeyring = kr
 }
 
 func extractDomain(addr string) string {
@@ -111,7 +116,15 @@ func (q *OutboundQueue) SignDKIMForDomain(domain string, rawMIME []byte) ([]byte
 		return nil, fmt.Errorf("failed to sign DKIM: %w", err)
 	}
 
-	return signed.Bytes(), nil
+	result := signed.Bytes()
+	if q.pqcKeyring != nil {
+		if pqcSig, sigErr := q.pqcKeyring.Sign(rawMIME); sigErr == nil {
+			headerLine := fmt.Sprintf("X-MicroMail-PQC-Sig: alg=ed25519-mldsa65; sig=%s\r\n", pqcSig)
+			result = append([]byte(headerLine), result...)
+		}
+	}
+
+	return result, nil
 }
 
 func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients []string, rawMIME []byte, threadID ...string) error {
@@ -132,9 +145,9 @@ func (q *OutboundQueue) EnqueueAndSend(user *store.User, from string, recipients
 		tid = threadID[0]
 	}
 
-	// Save copy to user's Sent folder
+	// Save copy to user's Sent folder (hybrid encrypted at rest when keyring is active)
 	parsed, _ := ParseMIME(signedData, q.cfg.DataDir)
-	blobPath, _ := SaveRawEmailBlob(q.cfg.DataDir, signedData)
+	blobPath, _ := SaveRawEmailBlobEncrypted(q.cfg.DataDir, signedData, q.pqcKeyring)
 
 	sentMsg := &store.Message{
 		UserID:          user.ID,
@@ -321,12 +334,9 @@ func (q *OutboundQueue) deliverToDomain(domain, from string, recipients []string
 			continue
 		}
 
-		// Try STARTTLS
+		// Try STARTTLS with hybrid post-quantum + classical key exchange
 		if ok, _ := client.Extension("STARTTLS"); ok {
-			tlsConfig := &tls.Config{
-				ServerName:         host,
-				InsecureSkipVerify: false,
-			}
+			tlsConfig := NewHybridClientTLSConfig(host, false)
 			if err := client.StartTLS(tlsConfig); err != nil {
 				log.Printf("[Outbound] STARTTLS failed with %s: %v, continuing plain", host, err)
 			}

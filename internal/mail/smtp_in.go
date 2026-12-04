@@ -2,7 +2,6 @@ package mail
 
 import (
 	"bytes"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"github.com/emersion/go-smtp"
 	"micromail/internal/addons"
 	"micromail/internal/config"
+	"micromail/internal/pqc"
 	"micromail/internal/store"
 )
 
@@ -27,6 +27,11 @@ type SMTPServer struct {
 	wasmRunner *addons.WASMRunner
 	notifier   Notifier
 	outbound   *OutboundQueue
+	pqcKeyring *pqc.Keyring
+}
+
+func (s *SMTPServer) SetPQCKeyring(kr *pqc.Keyring) {
+	s.pqcKeyring = kr
 }
 
 type Notifier interface {
@@ -71,13 +76,10 @@ func NewSMTPServer(cfg *config.Config, s *store.Store, runner *addons.WASMRunner
 		smtpSrv.AllowInsecureAuth = false
 	}
 
-	// Load TLS if configured
+	// Load TLS if configured (with hybrid post-quantum key exchange)
 	if cfg.TLSCertFile != "" && cfg.TLSKeyFile != "" {
-		if cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile); err == nil {
-			smtpSrv.TLSConfig = &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			}
+		if tlsCfg, err := NewHybridServerTLSConfig(cfg.TLSCertFile, cfg.TLSKeyFile); err == nil {
+			smtpSrv.TLSConfig = tlsCfg
 		} else {
 			log.Printf("[SMTP] Warning: Failed to load TLS certs: %v", err)
 		}
@@ -380,8 +382,8 @@ func (s *SMTPServer) processInbound(from string, recipients []string, raw []byte
 		}
 	}
 
-	// Save raw EML blob to disk
-	blobRelPath, err := SaveRawEmailBlob(s.cfg.DataDir, raw)
+	// Save raw EML blob to disk (hybrid encrypted at rest when keyring is active)
+	blobRelPath, err := SaveRawEmailBlobEncrypted(s.cfg.DataDir, raw, s.pqcKeyring)
 	if err != nil {
 		log.Printf("[SMTP] Failed to save raw blob: %v", err)
 		blobRelPath = ""
