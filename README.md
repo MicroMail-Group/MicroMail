@@ -1,6 +1,11 @@
 <div align="center">
   <h1>MicroMail</h1>
   <img src="assets/micromail-multichromatic-gradient.png" height="256" />
+  <p>
+    <a href="https://ko-fi.com/grimmdev">
+      <img src="https://img.shields.io/badge/support-Ko--fi-FF5E5B?style=flat-square" alt="Ko-fi" />
+    </a>
+  </p>
 </div>
 
 A single-container, zero-sidecar email server, webmail client, and WebAssembly (WASM) addon hub built with pure Go 1.24+ and React 19.
